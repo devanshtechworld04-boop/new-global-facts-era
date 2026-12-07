@@ -1,0 +1,15 @@
+{
+  "name": "new-global-facts-era",
+  "version": "1.0.0",
+  "private": true,
+  "description": "New Global Facts Era - 1M Offline Facts App",
+  "dependencies": {
+    "@capacitor/core": "^8.5.0",
+    "@capacitor/cli": "^8.5.0",
+    "@capacitor/android": "^8.5.0",
+    "@capacitor-community/admob": "^8.4.2",
+    "@capacitor/local-notifications": "^8.0.0",
+    "@capacitor/filesystem": "^8.0.0",
+    "@capacitor/share": "^8.0.0"
+  }
+}
