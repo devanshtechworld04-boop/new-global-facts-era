@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>New Global Facts Era</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="emblem">🌍</div>
+      <div>
+        <h1>New Global Facts Era</h1>
+        <p id="totalFactsBadge">Loading Vault...</p>
+      </div>
+    </div>
+    <div class="header-pills">
+      <span class="stat-pill">🔥 <b id="streakCount">1</b>d</span>
+      <span class="stat-pill gold">⚡ <b id="creditCount">0</b></span>
+      <button id="notifBtn" class="bell-btn" aria-label="Notifications">🔔</button>
+    </div>
+  </header>
+
+  <!-- TAB 1: DAILY FACTS -->
+  <section id="tab-daily" class="tab-view container">
+    <div class="daily-hero">
+      <div class="hero-top">
+        <span class="tag-emerald">✨ FACT OF THE DAY</span>
+        <span id="todayDateLabel" class="date-label">Today</span>
+      </div>
+      <div id="dailyCatTag" class="mini-cat">GLOBAL SPOTLIGHT</div>
+      <h2 id="dailyTitle" class="daily-title">Loading today's discovery...</h2>
+      <p id="dailyText" class="daily-body"></p>
+      <div class="daily-actions">
+        <button id="claimDailyBtn" class="btn-emerald">🎁 Claim Streak (+5)</button>
+        <button id="downloadDailyBtn" class="btn-outline">⬇ HD Card (Ad)</button>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <h3>Today's Curated Drop</h3>
+      <span class="muted">First 3 Free • Unlock more with Ad</span>
+    </div>
+    <div id="dailyList" class="stack-list"></div>
+  </section>
+
+  <!-- TAB 2: CATEGORY FACTS -->
+  <section id="tab-categories" class="tab-view container hidden">
+    <div id="catDirectoryView">
+      <div class="search-bar">
+        <input type="text" id="catSearchInput" placeholder="Search categories..." />
+      </div>
+      <div id="categoryGrid" class="category-grid"></div>
+    </div>
+
+    <div id="catReaderView" class="hidden">
+      <div class="reader-nav">
+        <button id="backToCatsBtn" class="btn-back">← Categories</button>
+        <div class="jump-wrap">
+          <span>Page</span>
+          <select id="pageSelect"></select>
+        </div>
+      </div>
+      <div class="reader-banner">
+        <h2 id="activeCatTitle">Category</h2>
+        <p id="activeCatStats">0 verified facts • First 15 Free</p>
+      </div>
+      <div id="catFactsList" class="stack-list"></div>
+      <div class="pager">
+        <button id="prevPageBtn" class="pager-btn">← Prev</button>
+        <span id="pageIndicator">1 / 1</span>
+        <button id="nextPageBtn" class="pager-btn">Next →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: RANDOM FACTS -->
+  <section id="tab-random" class="tab-view container hidden">
+    <div class="random-deck">
+      <div class="deck-header">
+        <span id="randomCatBadge" class="tag-gold">RANDOM DISCOVERY</span>
+        <span id="shuffleCounter" class="muted">Shuffles: 0</span>
+      </div>
+      <h3 id="randomTitle" class="random-title">Tap Shuffle for a New Fact</h3>
+      <p id="randomBody" class="random-body">Instant verified facts drawn from your entire vault.</p>
+      <div class="deck-actions">
+        <button id="shuffleFactBtn" class="btn-gold">🎲 Next Random Fact</button>
+        <button id="downloadRandomBtn" class="btn-outline">⬇ Save Card (Ad)</button>
+      </div>
+    </div>
+
+    <div class="mega-box">
+      <div>
+        <h4>👑 Rare Golden Mega-Fact</h4>
+        <p class="muted">Watch 1 Rewarded Ad to unlock an exclusive fact + 10 bonus credits.</p>
+      </div>
+      <button id="unlockMegaBtn" class="btn-emerald">▶ Watch Ad & Reveal</button>
+    </div>
+  </section>
+
+  <!-- TAB 4: SPIN & WIN FACTS -->
+  <section id="tab-spin" class="tab-view container hidden">
+    <div class="wheel-card">
+      <span class="tag-gold">🎡 LUCKY FACT WHEEL</span>
+      <h2>Spin & Win Rare Facts</h2>
+      <p class="muted" id="spinQuotaText">1 Free Spin available today!</p>
+
+      <div class="wheel-stage">
+        <div class="wheel-pointer">▼</div>
+        <canvas id="spinCanvas" width="300" height="300"></canvas>
+      </div>
+
+      <button id="spinActionBtn" class="btn-gold full-btn">🎡 Spin Now (Free)</button>
+    </div>
+
+    <div id="spinResultCard" class="reward-reveal hidden">
+      <span class="tag-emerald" id="spinPrizeBadge">YOU WON!</span>
+      <p id="spinFactText" class="daily-body" style="margin-top:8px;"></p>
+      <button id="claimSpinRewardBtn" class="btn-emerald full-btn">✨ Claim Reward (Ad)</button>
+    </div>
+  </section>
+
+  <!-- TAB 5: SCRATCH & VIEW FACTS -->
+  <section id="tab-scratch" class="tab-view container hidden">
+    <div class="scratch-header">
+      <span class="tag-gold">🪙 MYSTERY FOIL CARD</span>
+      <h2>Scratch & View Fact</h2>
+      <p class="muted" id="scratchQuotaText">2 Free Scratch Cards left today</p>
+    </div>
+
+    <div class="scratch-box">
+      <div class="scratch-underneath">
+        <span id="scratchCatLabel" class="mini-cat">SECRET FACT</span>
+        <p id="scratchSecretText">Loading mystery fact...</p>
+      </div>
+      <canvas id="scratchCanvas" width="340" height="220"></canvas>
+    </div>
+
+    <div class="scratch-controls">
+      <button id="nextScratchBtn" class="btn-gold full-btn">🪙 Next Free Scratch Card</button>
+      <button id="downloadScratchBtn" class="btn-outline full-btn">⬇ Save Revealed Card (Ad)</button>
+    </div>
+  </section>
+
+  <!-- STRICT REWARDED AD MODAL -->
+  <div id="adModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-emoji">🔐</div>
+      <h3 id="modalTitle">Rewarded Ad Required</h3>
+      <p id="modalDesc">Watch the full video ad to unlock. Closing early will not unlock.</p>
+      <div id="adStatusMsg" class="ad-status"></div>
+      <button id="confirmWatchAdBtn" class="btn-gold full-btn">▶ Watch Rewarded Ad</button>
+      <button id="cancelModalBtn" class="btn-ghost full-btn">Cancel</button>
+    </div>
+  </div>
+
+  <!-- BOTTOM 5-TAB DOCK -->
+  <nav class="bottom-dock">
+    <button class="dock-btn active" data-tab="daily"><span>☀️</span><small>Daily</small></button>
+    <button class="dock-btn" data-tab="categories"><span>📚</span><small>Categories</small></button>
+    <button class="dock-btn" data-tab="random"><span>🎲</span><small>Random</small></button>
+    <button class="dock-btn" data-tab="spin"><span>🎡</span><small>Spin</small></button>
+    <button class="dock-btn" data-tab="scratch"><span>🪙</span><small>Scratch</small></button>
+  </nav>
+
+  <canvas id="exportCanvas" width="1080" height="1350" class="hidden"></canvas>
+  <script src="app.js"></script>
+</body>
+  </html>
