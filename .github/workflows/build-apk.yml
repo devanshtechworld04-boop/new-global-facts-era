@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
@@ -60,15 +63,12 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug bundleRelease -x lintVitalRelease
 
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
+      - name: Publish Direct APK & AAB Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: NewGlobalFactsEra-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Play Store AAB
-        uses: actions/upload-artifact@v4
-        with:
-          name: NewGlobalFactsEra-release-aab
-          path: android/app/build/outputs/bundle/release/app-release.aab
-          
+          tag_name: v1.0.${{ github.run_number }}
+          name: New Global Facts Era v1.0.${{ github.run_number }}
+          files: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/bundle/release/app-release.aab
+            
