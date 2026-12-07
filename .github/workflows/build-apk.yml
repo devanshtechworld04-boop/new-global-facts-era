@@ -1,0 +1,74 @@
+name: Build New Global Facts Era
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Divide 10 Lakh Facts into Chunks
+        run: python3 scripts/build_facts.py
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Capacitor & Add Android
+        run: |
+          npm install
+          npx cap add android
+
+      - name: Configure AndroidManifest Safely
+        run: |
+          python3 - << 'EOF'
+          import xml.etree.ElementTree as ET
+          path = "android/app/src/main/AndroidManifest.xml"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          tree = ET.parse(path)
+          root = tree.getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+
+          for perm in ["android.permission.POST_NOTIFICATIONS", "android.permission.SCHEDULE_EXACT_ALARM", "android.permission.WAKE_LOCK"]:
+              el = ET.SubElement(root, "uses-permission")
+              el.set(f"{ns}name", perm)
+
+          app = root.find("application")
+          meta = ET.SubElement(app, "meta-data")
+          meta.set(f"{ns}name", "com.google.android.gms.ads.APPLICATION_ID")
+          meta.set(f"{ns}value", "ca-app-pub-3940256099942544~3347511713")
+
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+          EOF
+          npx cap sync android
+
+      - name: Build Debug APK & Release AAB
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug bundleRelease -x lintVitalRelease
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NewGlobalFactsEra-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Play Store AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: NewGlobalFactsEra-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          
