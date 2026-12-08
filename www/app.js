@@ -1,14 +1,16 @@
-const FREE_CAT_LIMIT = 15;
-const UNLOCK_STEP = 15;
+const FREE_CAT_LIMIT = 10; // మొదటి 10 facts మాత్రమే FREE
+const UNLOCK_STEP = 1;     // 1 Rewarded Ad = 1 Fact Unlock
 const PAGE_SIZE = 25;
 
-// Google Official Test IDs (Testing పూర్తయ్యాక మీ Real AdMob Unit IDs మార్చండి)
+// LIVE PRODUCTION ADMOB UNIT IDs (New Global Facts Era)
+const IS_TESTING_MODE = false;
 const AD_IDS = {
-  appOpen: "ca-app-pub-3940256099942544/9257395921",
-  banner: "ca-app-pub-3940256099942544/6300978111",
-  interstitial: "ca-app-pub-3940256099942544/1033173712",
-  rewarded: "ca-app-pub-3940256099942544/5224354917",
-  rewardedInterstitial: "ca-app-pub-3940256099942544/5354046379"
+  appOpen: "ca-app-pub-1635608292099840/6146508775",
+  banner: "ca-app-pub-1635608292099840/2854451826",
+  mrecBanner: "ca-app-pub-1635608292099840/2854451826",
+  interstitial: "ca-app-pub-1635608292099840/6338080468",
+  rewarded: "ca-app-pub-1635608292099840/6055330230",
+  rewardedInterstitial: "ca-app-pub-1635608292099840/7467329307"
 };
 
 let manifest = { totalFacts: 0, chunkSize: 2500, categories: [] };
@@ -16,19 +18,55 @@ let dailyPool = [];
 let chunkCache = {};
 let activeCat = null;
 let activePage = 1;
-let shuffleCount = 0;
+let freeRandomLeft = 3;
 let currentRandomFact = null;
 let currentScratchFact = null;
 let pendingRewardCallback = null;
 let lastAppOpenTime = 0;
+let lastInterstitialTime = 0;
+let interstitialReady = false;
+let rewardedInterstitialReady = false;
 
 const todayKey = new Date().toISOString().slice(0, 10);
 
-function getCredits() { return parseInt(localStorage.getItem("ngfe_credits") || "0", 10); }
-function addCredits(n) {
-  const updated = getCredits() + n;
-  localStorage.setItem("ngfe_credits", String(updated));
-  document.getElementById("creditCount").textContent = updated;
+// ===== 1. MANDATORY DATA-ON VERIFICATION =====
+async function verifyInternetConnection() {
+  const overlay = document.getElementById("offlineOverlay");
+  if (!navigator.onLine) {
+    overlay.classList.remove("hidden");
+    return false;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    await fetch("https://clients3.google.com/generate_204", {
+      mode: "no-cors",
+      cache: "no-store",
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    overlay.classList.add("hidden");
+    return true;
+  } catch (_) {
+    overlay.classList.remove("hidden");
+    return false;
+  }
+}
+
+window.addEventListener("online", verifyInternetConnection);
+window.addEventListener("offline", verifyInternetConnection);
+setInterval(verifyInternetConnection, 10000);
+document.getElementById("retryNetBtn").onclick = async () => {
+  const ok = await verifyInternetConnection();
+  if (ok) initAllAds();
+};
+
+// ===== 2. BONUS KEYS & UNLOCK STORAGE =====
+function getBonusKeys() { return parseInt(localStorage.getItem("ngfe_bonus_keys") || "0", 10); }
+function addBonusKeys(n) {
+  const updated = Math.max(0, getBonusKeys() + n);
+  localStorage.setItem("ngfe_bonus_keys", String(updated));
+  document.getElementById("bonusKeysCount").textContent = updated;
 }
 function getCatUnlocked(catId) {
   return Math.max(FREE_CAT_LIMIT, parseInt(localStorage.getItem(`ngfe_cat_${catId}`) || "0", 10));
@@ -37,23 +75,73 @@ function setCatUnlocked(catId, val) {
   if (val > getCatUnlocked(catId)) localStorage.setItem(`ngfe_cat_${catId}`, String(val));
 }
 
+// ===== 3. LIVE ADMOB ENGINE & PRELOADER =====
 function getAdMob() { return window.Capacitor?.Plugins?.AdMob || null; }
 
 async function initAllAds() {
+  if (!(await verifyInternetConnection())) return;
   const AdMob = getAdMob();
   if (!AdMob) return;
   try {
-    await AdMob.initialize({ initializeForTesting: true });
+    await AdMob.initialize({ initializeForTesting: IS_TESTING_MODE });
+    await showBottomAdaptiveBanner();
+    preloadNextInterstitial();
+    preloadRewardedInterstitial();
+    setTimeout(() => triggerAppOpenAd(), 1200);
+  } catch (e) {
+    console.warn("AdMob init:", e);
+  }
+}
+
+async function showBottomAdaptiveBanner() {
+  const AdMob = getAdMob();
+  if (!AdMob) return;
+  try {
+    await AdMob.removeBanner().catch(() => {});
     await AdMob.showBanner({
       adId: AD_IDS.banner,
       adSize: "ADAPTIVE_BANNER",
       position: "BOTTOM_CENTER",
       margin: 0,
-      isTesting: true
+      isTesting: IS_TESTING_MODE
     });
-    await triggerAppOpenAd();
-  } catch (e) {
-    console.warn("AdMob init:", e);
+  } catch (_) {}
+}
+
+async function showModalMrecBanner() {
+  const AdMob = getAdMob();
+  if (!AdMob) return;
+  try {
+    await AdMob.removeBanner().catch(() => {});
+    await AdMob.showBanner({
+      adId: AD_IDS.mrecBanner,
+      adSize: "MEDIUM_RECTANGLE",
+      position: "TOP_CENTER",
+      margin: 8,
+      isTesting: IS_TESTING_MODE
+    });
+  } catch (_) {}
+}
+
+async function preloadNextInterstitial() {
+  const AdMob = getAdMob();
+  if (!AdMob) return;
+  try {
+    await AdMob.prepareInterstitial({ adId: AD_IDS.interstitial, isTesting: IS_TESTING_MODE });
+    interstitialReady = true;
+  } catch (_) {
+    interstitialReady = false;
+  }
+}
+
+async function preloadRewardedInterstitial() {
+  const AdMob = getAdMob();
+  if (!AdMob) return;
+  try {
+    await AdMob.prepareRewardInterstitialAd({ adId: AD_IDS.rewardedInterstitial, isTesting: IS_TESTING_MODE });
+    rewardedInterstitialReady = true;
+  } catch (_) {
+    rewardedInterstitialReady = false;
   }
 }
 
@@ -61,30 +149,41 @@ async function triggerAppOpenAd() {
   const AdMob = getAdMob();
   if (!AdMob) return;
   const now = Date.now();
-  if (now - lastAppOpenTime < 45000) return;
+  if (now - lastAppOpenTime < 35000) return;
   lastAppOpenTime = now;
   try {
-    const res = await AdMob.loadAppOpen({ adId: AD_IDS.appOpen });
-    const check = await AdMob.isAppOpenLoaded({ adId: res?.adUnitId || AD_IDS.appOpen });
-    if (check?.value) {
-      await AdMob.showAppOpen({ adId: res?.adUnitId || AD_IDS.appOpen });
+    await AdMob.loadAppOpen({ adId: AD_IDS.appOpen });
+    const status = await AdMob.isAppOpenLoaded();
+    if (status?.value) {
+      await AdMob.showAppOpen();
     }
   } catch (_) {}
 }
 
-async function triggerInterstitialAd() {
+async function triggerPolicySafeInterstitial(force = false) {
+  if (!(await verifyInternetConnection())) return;
   const AdMob = getAdMob();
   if (!AdMob) return;
+  const now = Date.now();
+  if (!force && now - lastInterstitialTime < 22000) return;
+  lastInterstitialTime = now;
   try {
-    await AdMob.prepareInterstitial({ adId: AD_IDS.interstitial, isTesting: true });
+    if (!interstitialReady) {
+      await AdMob.prepareInterstitial({ adId: AD_IDS.interstitial, isTesting: IS_TESTING_MODE });
+    }
+    interstitialReady = false;
     await AdMob.showInterstitial();
-  } catch (_) {}
+    setTimeout(preloadNextInterstitial, 1000);
+  } catch (_) {
+    preloadNextInterstitial();
+  }
 }
 
 function triggerRewardedInterstitialAd() {
   return new Promise(async (resolve) => {
+    if (!(await verifyInternetConnection())) { resolve(false); return; }
     const AdMob = getAdMob();
-    if (!AdMob) { resolve(true); return; }
+    if (!AdMob) { resolve(false); return; }
     let rewarded = false;
     let done = false;
     const handles = [];
@@ -92,13 +191,17 @@ function triggerRewardedInterstitialAd() {
       if (done) return;
       done = true;
       for (const h of handles) { try { await h.remove(); } catch (_) {} }
+      setTimeout(preloadRewardedInterstitial, 1000);
       resolve(ok);
     };
     try {
       handles.push(await AdMob.addListener("onRewardInterstitialAdReward", () => { rewarded = true; }));
       handles.push(await AdMob.addListener("onRewardInterstitialAdDismissed", () => finish(rewarded)));
       handles.push(await AdMob.addListener("onRewardInterstitialAdFailedToLoad", () => finish(false)));
-      await AdMob.prepareRewardInterstitialAd({ adId: AD_IDS.rewardedInterstitial, isTesting: true });
+      if (!rewardedInterstitialReady) {
+        await AdMob.prepareRewardInterstitialAd({ adId: AD_IDS.rewardedInterstitial, isTesting: IS_TESTING_MODE });
+      }
+      rewardedInterstitialReady = false;
       await AdMob.showRewardInterstitialAd();
     } catch (_) {
       await finish(false);
@@ -108,6 +211,11 @@ function triggerRewardedInterstitialAd() {
 
 function triggerStrictRewardedAd(onStatus) {
   return new Promise(async (resolve) => {
+    if (!(await verifyInternetConnection())) {
+      onStatus("Turn ON Mobile Data / Wi-Fi first.");
+      resolve(false);
+      return;
+    }
     const AdMob = getAdMob();
     if (!AdMob) {
       onStatus("Install Android APK to watch Rewarded Video Ad.");
@@ -124,32 +232,33 @@ function triggerStrictRewardedAd(onStatus) {
       resolve(ok);
     };
     try {
-      onStatus("Loading Rewarded Ad...");
+      onStatus("Loading Rewarded Video Ad...");
       handles.push(await AdMob.addListener("onRewardedVideoAdReward", () => { earned = true; }));
       handles.push(await AdMob.addListener("onRewardedVideoAdDismissed", () => {
         if (earned) finish(true);
         else { onStatus("Ad closed early! Watch full video to unlock."); finish(false); }
       }));
       handles.push(await AdMob.addListener("onRewardedVideoAdFailedToLoad", () => {
-        onStatus("Ad failed to load. Check internet & retry."); finish(false);
+        onStatus("Ad not ready yet. Please try again in a few seconds."); finish(false);
       }));
       handles.push(await AdMob.addListener("onRewardedVideoAdFailedToShow", () => {
-        onStatus("Unable to play ad. Try again."); finish(false);
+        onStatus("Unable to display ad. Retry."); finish(false);
       }));
-      await AdMob.prepareRewardVideoAd({ adId: AD_IDS.rewarded, isTesting: true });
+      await AdMob.prepareRewardVideoAd({ adId: AD_IDS.rewarded, isTesting: IS_TESTING_MODE });
       onStatus("Playing video ad...");
       await AdMob.showRewardVideoAd();
     } catch (_) {
-      onStatus("Internet required for Rewarded Ad.");
+      onStatus("Internet connection required.");
       await finish(false);
     }
   });
 }
 
-async function setupDailyNotifications(testImmediate = false) {
+// ===== 4. AUTOMATIC 6:00 AM DAILY 10-FACTS NOTIFICATION =====
+async function setupMorning6AMNotifications(testImmediate = false) {
   const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
   if (!LocalNotifications) {
-    if (testImmediate) alert("Notifications work inside installed Android APK!");
+    if (testImmediate) alert("6:00 AM Notifications work inside the installed Android APK!");
     return;
   }
   try {
@@ -157,9 +266,9 @@ async function setupDailyNotifications(testImmediate = false) {
     if (perm.display !== "granted") return;
 
     await LocalNotifications.createChannel({
-      id: "daily_facts_era",
-      name: "Daily Global Facts",
-      description: "Daily facts & streak alerts",
+      id: "morning_6am_10facts",
+      name: "6:00 AM Daily 10 Facts",
+      description: "Automatic 10 global facts every morning at 6:00 AM",
       importance: 4
     });
 
@@ -168,57 +277,131 @@ async function setupDailyNotifications(testImmediate = false) {
       await LocalNotifications.cancel({ notifications: pending.notifications });
     }
 
+    const buildTenFactsDigest = (seedOffset) => {
+      const lines = [];
+      for (let i = 0; i < 10; i++) {
+        const item = dailyPool[(seedOffset * 10 + i) % Math.max(1, dailyPool.length)];
+        const text = item ? item.f : "Stay curious and learn something new every morning!";
+        lines.push(`${i + 1}. ${text}`);
+      }
+      return lines.join("\n");
+    };
+
     const scheduleList = [];
     if (testImmediate) {
-      const sample = dailyPool[0] || { f: "A day on Venus is longer than a year on Venus!" };
       scheduleList.push({
-        id: 999,
-        title: "🌍 New Global Facts Era",
-        body: sample.f.slice(0, 110),
-        channelId: "daily_facts_era",
+        id: 600,
+        title: "☀️ 6:00 AM Morning 10 Facts — New Global Facts Era",
+        body: "Swipe down to read today's 10 verified facts!",
+        largeBody: buildTenFactsDigest(0),
+        summaryText: "10 Daily Facts",
+        channelId: "morning_6am_10facts",
         schedule: { at: new Date(Date.now() + 4000) }
       });
     }
 
-    for (let d = 1; d <= 10; d++) {
-      const mFact = dailyPool[(d * 2) % Math.max(1, dailyPool.length)] || { f: "Discover today's verified global fact!" };
-      const eFact = dailyPool[(d * 2 + 1) % Math.max(1, dailyPool.length)] || { f: "Your free daily Spin & Scratch cards are ready!" };
+    for (let d = 1; d <= 25; d++) {
+      const sixAm = new Date();
+      sixAm.setDate(sixAm.getDate() + d);
+      sixAm.setHours(6, 0, 0, 0);
 
-      const morning = new Date();
-      morning.setDate(morning.getDate() + d);
-      morning.setHours(9, 0, 0, 0);
-
-      const evening = new Date();
-      evening.setDate(evening.getDate() + d);
-      evening.setHours(19, 30, 0, 0);
-
-      scheduleList.push(
-        {
-          id: d * 10 + 1,
-          title: "☀️ Daily Fact of the Era",
-          body: mFact.f.slice(0, 115),
-          channelId: "daily_facts_era",
-          schedule: { at: morning }
-        },
-        {
-          id: d * 10 + 2,
-          title: "🎡 Free Spin & Scratch Ready!",
-          body: eFact.f.slice(0, 115),
-          channelId: "daily_facts_era",
-          schedule: { at: evening }
-        }
-      );
+      scheduleList.push({
+        id: 6000 + d,
+        title: "☀️ Good Morning! Today's 10 New Facts",
+        body: "Pull down to read all 10 facts or tap to open New Global Facts Era!",
+        largeBody: buildTenFactsDigest(d),
+        summaryText: "6:00 AM 10-Facts Digest",
+        channelId: "morning_6am_10facts",
+        schedule: { at: sixAm, allowWhileIdle: true }
+      });
     }
 
     await LocalNotifications.schedule({ notifications: scheduleList });
-    if (testImmediate) alert("✅ Daily Notifications set! Test alert arrives in 4 seconds.");
+    if (testImmediate) alert("✅ 6:00 AM Daily 10-Facts Notification scheduled! Test arriving in 4 seconds.");
   } catch (err) {
-    console.warn("Notifications:", err);
+    console.warn("Notification error:", err);
   }
 }
+// ===== 5. ZERO-SERVER REFERRAL & INVITE UNLOCK SYSTEM =====
+function initReferralSystem() {
+  let myCode = localStorage.getItem("ngfe_my_ref_code");
+  if (!myCode) {
+    myCode = "NGFE-" + Math.floor(1000 + Math.random() * 9000);
+    localStorage.setItem("ngfe_my_ref_code", myCode);
+  }
+  document.getElementById("myRefCode").textContent = myCode;
 
+  let ackKey = localStorage.getItem("ngfe_my_ack_key");
+  if (!ackKey) {
+    const num = Math.floor(10000 + Math.random() * 89999);
+    const check = (num % 9) + 1;
+    ackKey = `K${num}${check}`;
+    localStorage.setItem("ngfe_my_ack_key", ackKey);
+  }
+  document.getElementById("myAckKey").textContent = ackKey;
+
+  const invitedCount = parseInt(localStorage.getItem("ngfe_invited_count") || "0", 10);
+  document.getElementById("refUnlockStats").textContent = `Friends Invited: ${invitedCount} (+${invitedCount * 10} Free Keys Earned)`;
+
+  document.getElementById("shareInviteBtn").onclick = async () => {
+    const playUrl = `https://play.google.com/store/apps/details?id=com.devansh.newglobalfactsera&referrer=utm_source%3Dinvite%26utm_content%3D${myCode}`;
+    const msg = `🌍 Discover 10 Lakh+ Mind-Blowing Verified Facts on *New Global Facts Era*!\n\nUse my Invite Code: *${myCode}* to get 5 FREE Bonus Facts!\nDownload now: ${playUrl}`;
+
+    const Share = window.Capacitor?.Plugins?.Share;
+    if (Share) {
+      await Share.share({
+        title: "New Global Facts Era",
+        text: msg,
+        dialogTitle: "Invite Friends & Unlock Free Facts"
+      }).catch(() => {});
+    } else if (navigator.clipboard) {
+      await navigator.clipboard.writeText(msg);
+      alert("Invite link copied! Share it with friends.");
+    }
+  };
+
+  document.getElementById("copyAckKeyBtn").onclick = async () => {
+    if (navigator.clipboard) await navigator.clipboard.writeText(ackKey).catch(() => {});
+    if (!localStorage.getItem("ngfe_welcome_claimed")) {
+      localStorage.setItem("ngfe_welcome_claimed", "1");
+      addBonusKeys(5);
+      alert(`✅ Key ${ackKey} copied! +5 Welcome Fact Keys added to your account!`);
+    } else {
+      alert(`✅ Key ${ackKey} copied! Send it to your friend on WhatsApp.`);
+    }
+  };
+
+  document.getElementById("redeemFriendKeyBtn").onclick = () => {
+    const input = document.getElementById("friendKeyInput").value.trim().toUpperCase();
+    if (!/^K\d{6}$/.test(input)) {
+      alert("Enter a valid 6-digit Friend Unlock Key (e.g. K482915).");
+      return;
+    }
+    const base = parseInt(input.slice(1, 6), 10);
+    const expectedCheck = (base % 9) + 1;
+    if (parseInt(input[6], 10) !== expectedCheck || input === ackKey) {
+      alert("Invalid or own device key. Ask your friend for their Unlock Key!");
+      return;
+    }
+    const usedKeys = JSON.parse(localStorage.getItem("ngfe_redeemed_keys") || "[]");
+    if (usedKeys.includes(input)) {
+      alert("This friend's Unlock Key has already been used!");
+      return;
+    }
+    usedKeys.push(input);
+    localStorage.setItem("ngfe_redeemed_keys", JSON.stringify(usedKeys));
+    const newCount = parseInt(localStorage.getItem("ngfe_invited_count") || "0", 10) + 1;
+    localStorage.setItem("ngfe_invited_count", String(newCount));
+    document.getElementById("refUnlockStats").textContent = `Friends Invited: ${newCount} (+${newCount * 10} Free Keys Earned)`;
+    document.getElementById("friendKeyInput").value = "";
+    addBonusKeys(10);
+    alert("🎉 Verified! +10 Free Fact Keys unlocked!");
+  };
+}
+
+// ===== 6. BOOTSTRAP DATA =====
 async function bootstrapData() {
-  document.getElementById("creditCount").textContent = getCredits();
+  document.getElementById("bonusKeysCount").textContent = getBonusKeys();
   document.getElementById("todayDateLabel").textContent = new Date().toDateString();
 
   const lastVisit = localStorage.getItem("ngfe_last_visit");
@@ -246,54 +429,58 @@ async function bootstrapData() {
     pickRandomFact(false);
     initSpinWheel();
     initScratchCard();
-    setupDailyNotifications(false);
+    initReferralSystem();
+    setupMorning6AMNotifications(false);
   } catch (_) {
     document.getElementById("totalFactsBadge").textContent = "Ready";
   }
 }
 
+// ===== 7. DAILY TAB (1 AD = 1 FACT) =====
 function renderDailyTab() {
   if (!dailyPool.length) return;
   const daySeed = Math.floor(Date.now() / 86400000);
   const heroFact = dailyPool[daySeed % dailyPool.length];
 
   document.getElementById("dailyCatTag").textContent = heroFact.c.toUpperCase();
-  document.getElementById("dailyTitle").textContent = heroFact.t || "Global Fact Spotlight";
+  document.getElementById("dailyTitle").textContent = heroFact.t || "6:00 AM Global Spotlight";
   document.getElementById("dailyText").textContent = heroFact.f;
 
   document.getElementById("downloadDailyBtn").onclick = () => {
     openStrictModal("Save Daily Fact Card", "Watch 1 Rewarded Ad to generate & save this HD Card.", () => {
       exportFactPng(heroFact.c, daySeed % 9999, heroFact.t, heroFact.f);
-    });
+    }, false);
   };
 
   document.getElementById("claimDailyBtn").onclick = async () => {
     const claimedKey = `ngfe_daily_claimed_${todayKey}`;
     if (localStorage.getItem(claimedKey)) {
-      alert("Already claimed today's bonus!");
+      alert("Already claimed today's streak key!");
       return;
     }
     const ok = await triggerRewardedInterstitialAd();
     if (ok) {
       localStorage.setItem(claimedKey, "1");
-      addCredits(5);
-      alert("🔥 +5 Credits added!");
+      addBonusKeys(1);
+      alert("🔥 +1 Free Fact Key added!");
+    } else {
+      alert("Watch the Rewarded Interstitial Ad completely to claim your key.");
     }
   };
 
   const list = document.getElementById("dailyList");
   list.innerHTML = "";
-  const unlockedDaily = parseInt(localStorage.getItem(`ngfe_daily_drop_${todayKey}`) || "3", 10);
+  const unlockedDaily = JSON.parse(localStorage.getItem(`ngfe_daily_unlocked_${todayKey}`) || "[1,2]");
 
-  for (let i = 1; i <= 8; i++) {
-    const item = dailyPool[(daySeed + i * 7) % dailyPool.length];
-    const unlocked = i <= unlockedDaily;
+  for (let i = 1; i <= 10; i++) {
+    const item = dailyPool[(daySeed * 10 + i) % dailyPool.length];
+    const unlocked = unlockedDaily.includes(i);
     const card = document.createElement("div");
     card.className = `fact-card ${unlocked ? "" : "locked"}`;
     if (unlocked) {
       card.innerHTML = `
         <div class="fact-top">
-          <span class="fact-idx">DAILY PICK #${i} • ${item.c}</span>
+          <span class="fact-idx">MORNING FACT #${i} • ${item.c}</span>
           <span class="pill-free">UNLOCKED</span>
         </div>
         <div class="fact-text">${item.f}</div>
@@ -302,27 +489,30 @@ function renderDailyTab() {
       card.querySelector(".mini-dl").onclick = () => {
         openStrictModal("Save Fact Card", "Watch 1 Rewarded Ad to save HD PNG.", () => {
           exportFactPng(item.c, i, item.t, item.f);
-        });
+        }, false);
       };
     } else {
       card.innerHTML = `
         <div class="fact-top">
-          <span class="fact-idx">DAILY PICK #${i}</span>
+          <span class="fact-idx">MORNING FACT #${i}</span>
           <span class="pill-lock">🔒 LOCKED</span>
         </div>
-        <div class="fact-text blur-txt">Exclusive daily discovery locked behind rewarded ad.</div>
-        <button class="btn-gold full-btn">▶ Watch Ad to Unlock All Today's Picks</button>
+        <div class="locked-placeholder">Watch 1 Rewarded Video Ad to unlock Morning Fact #${i}.</div>
+        <button class="btn-gold full-btn">▶ Watch 1 Ad to Unlock Fact #${i}</button>
       `;
       card.querySelector("button").onclick = () => {
-        openStrictModal("Unlock Today's Drop", "Watch 1 Rewarded Ad to unlock all 8 daily facts.", () => {
-          localStorage.setItem(`ngfe_daily_drop_${todayKey}`, "8");
+        openStrictModal(`Unlock Morning Fact #${i}`, "Watch 1 Rewarded Video Ad to unlock this 1 fact.", () => {
+          unlockedDaily.push(i);
+          localStorage.setItem(`ngfe_daily_unlocked_${todayKey}`, JSON.stringify(unlockedDaily));
           renderDailyTab();
-        });
+        }, true);
       };
     }
     list.appendChild(card);
   }
 }
+
+// ===== 8. CATEGORIES TAB (FIRST 10 FREE, THEN 1 AD = 1 FACT) =====
 function renderCategoriesGrid(filter = "") {
   const grid = document.getElementById("categoryGrid");
   grid.innerHTML = "";
@@ -335,11 +525,12 @@ function renderCategoriesGrid(filter = "") {
         <h4>${cat.name}</h4>
         <div>
           <div class="cat-badge">${cat.count.toLocaleString()} Facts</div>
-          <div class="muted">First ${FREE_CAT_LIMIT} Free</div>
+          <div class="muted">First 10 Free</div>
         </div>
       `;
       tile.onclick = async () => {
-        await triggerInterstitialAd();
+        if (!(await verifyInternetConnection())) return;
+        await triggerPolicySafeInterstitial(true);
         openCategoryReader(cat);
       };
       grid.appendChild(tile);
@@ -366,7 +557,7 @@ async function openCategoryReader(cat) {
   document.getElementById("catDirectoryView").classList.add("hidden");
   document.getElementById("catReaderView").classList.remove("hidden");
   document.getElementById("activeCatTitle").textContent = cat.name;
-  document.getElementById("activeCatStats").textContent = `${cat.count.toLocaleString()} exact facts • First ${FREE_CAT_LIMIT} Free`;
+  document.getElementById("activeCatStats").textContent = `${cat.count.toLocaleString()} facts • First 10 Free • 1 Ad = 1 Fact`;
 
   const totalPages = Math.ceil(cat.count / PAGE_SIZE);
   const sel = document.getElementById("pageSelect");
@@ -377,11 +568,16 @@ async function openCategoryReader(cat) {
     o.textContent = `${p} / ${totalPages}`;
     sel.appendChild(o);
   }
-  sel.onchange = (e) => { activePage = parseInt(e.target.value, 10); renderCategoryPage(); };
+  sel.onchange = async (e) => {
+    activePage = parseInt(e.target.value, 10);
+    await triggerPolicySafeInterstitial(false);
+    renderCategoryPage();
+  };
   await renderCategoryPage();
 }
 
 async function renderCategoryPage() {
+  if (!(await verifyInternetConnection())) return;
   const list = document.getElementById("catFactsList");
   list.innerHTML = `<div class="muted">Loading facts...</div>`;
   const start = (activePage - 1) * PAGE_SIZE;
@@ -390,14 +586,14 @@ async function renderCategoryPage() {
 
   list.innerHTML = "";
   for (let i = start; i < end; i++) {
-    const item = await fetchChunkFact(activeCat, i);
-    if (!item) continue;
     const num = i + 1;
     const unlocked = num <= unlockedMax;
-
     const card = document.createElement("div");
     card.className = `fact-card ${unlocked ? "" : "locked"}`;
+
     if (unlocked) {
+      const item = await fetchChunkFact(activeCat, i);
+      if (!item) continue;
       card.innerHTML = `
         <div class="fact-top">
           <span class="fact-idx">FACT #${num.toLocaleString()}</span>
@@ -410,25 +606,28 @@ async function renderCategoryPage() {
       card.querySelector(".mini-dl").onclick = () => {
         openStrictModal("Save HD Fact Card", "Watch 1 Rewarded Ad to save this HD PNG card.", () => {
           exportFactPng(activeCat.name, num, item.t, item.f);
-        });
+        }, false);
       };
     } else {
+      const isNextInLine = num === unlockedMax + 1;
       card.innerHTML = `
         <div class="fact-top">
           <span class="fact-idx">FACT #${num.toLocaleString()}</span>
           <span class="pill-lock">🔒 LOCKED</span>
         </div>
-        <div class="fact-text blur-txt">This verified fact is locked. Watch a rewarded ad to unlock immediately.</div>
-        <button class="btn-gold full-btn">▶ Watch Ad to Unlock Facts #${unlockedMax + 1}–#${unlockedMax + UNLOCK_STEP}</button>
+        <div class="locked-placeholder">Locked fact. Watch 1 Rewarded Video Ad to unlock 1 fact.</div>
+        <button class="btn-gold full-btn">▶ ${isNextInLine ? `Watch 1 Ad to Unlock Fact #${num}` : `Unlock Fact #${unlockedMax + 1} First (1 Ad)`}</button>
       `;
       card.querySelector("button").onclick = () => {
+        const targetNum = unlockedMax + 1;
         openStrictModal(
-          `Unlock Next ${UNLOCK_STEP} Facts`,
-          `Watch 1 Rewarded Ad to permanently unlock facts #${unlockedMax + 1} to #${unlockedMax + UNLOCK_STEP}.`,
+          `Unlock Fact #${targetNum}`,
+          `Watch 1 Rewarded Video Ad to unlock 1 fact (#${targetNum}).`,
           () => {
-            setCatUnlocked(activeCat.id, unlockedMax + UNLOCK_STEP);
+            setCatUnlocked(activeCat.id, targetNum);
             renderCategoryPage();
-          }
+          },
+          true
         );
       };
     }
@@ -442,22 +641,36 @@ async function renderCategoryPage() {
   document.getElementById("nextPageBtn").disabled = activePage >= totalPages;
 }
 
-document.getElementById("backToCatsBtn").onclick = () => {
+document.getElementById("backToCatsBtn").onclick = async () => {
+  await triggerPolicySafeInterstitial(false);
   document.getElementById("catReaderView").classList.add("hidden");
   document.getElementById("catDirectoryView").classList.remove("hidden");
 };
-document.getElementById("prevPageBtn").onclick = () => { if (activePage > 1) { activePage--; renderCategoryPage(); } };
-document.getElementById("nextPageBtn").onclick = () => {
-  if (activePage < Math.ceil(activeCat.count / PAGE_SIZE)) { activePage++; renderCategoryPage(); }
+document.getElementById("prevPageBtn").onclick = async () => {
+  if (activePage > 1) { activePage--; await triggerPolicySafeInterstitial(false); renderCategoryPage(); window.scrollTo(0, 0); }
+};
+document.getElementById("nextPageBtn").onclick = async () => {
+  if (activePage < Math.ceil(activeCat.count / PAGE_SIZE)) { activePage++; await triggerPolicySafeInterstitial(false); renderCategoryPage(); window.scrollTo(0, 0); }
 };
 
-function pickRandomFact(countShuffle = true) {
+// ===== 9. RANDOM, SPIN, SCRATCH & STRICT MODAL =====
+function pickRandomFact(isUserTap = true) {
   if (!dailyPool.length) return;
-  if (countShuffle) {
-    shuffleCount++;
-    document.getElementById("shuffleCounter").textContent = `Shuffles: ${shuffleCount}`;
-    if (shuffleCount % 3 === 0) triggerInterstitialAd();
+  if (isUserTap) {
+    if (freeRandomLeft <= 0) {
+      openStrictModal("Unlock Next Random Fact", "Watch 1 Rewarded Ad to reveal the next random fact.", () => {
+        showRandomCard();
+      }, true);
+      return;
+    }
+    freeRandomLeft--;
+    document.getElementById("shuffleCounter").textContent = `Free Left: ${freeRandomLeft}`;
+    document.getElementById("shuffleFactBtn").textContent = freeRandomLeft > 0 ? "🎲 Next Fact" : "▶ Watch Ad for Next Fact";
   }
+  showRandomCard();
+}
+
+function showRandomCard() {
   currentRandomFact = dailyPool[Math.floor(Math.random() * dailyPool.length)];
   document.getElementById("randomCatBadge").textContent = currentRandomFact.c.toUpperCase();
   document.getElementById("randomTitle").textContent = currentRandomFact.t || "Did You Know?";
@@ -468,18 +681,11 @@ document.getElementById("shuffleFactBtn").onclick = () => pickRandomFact(true);
 document.getElementById("downloadRandomBtn").onclick = () => {
   if (!currentRandomFact) return;
   openStrictModal("Save Random Fact Card", "Watch 1 Rewarded Ad to save HD PNG.", () => {
-    exportFactPng(currentRandomFact.c, shuffleCount + 1, currentRandomFact.t, currentRandomFact.f);
-  });
-};
-document.getElementById("unlockMegaBtn").onclick = () => {
-  openStrictModal("Unlock Rare Mega-Fact", "Watch 1 Rewarded Ad to reveal a Rare Fact + 10 Credits.", () => {
-    addCredits(10);
-    pickRandomFact(false);
-    document.getElementById("randomCatBadge").textContent = "👑 RARE MEGA-FACT (+10 CREDITS)";
-  });
+    exportFactPng(currentRandomFact.c, 101, currentRandomFact.t, currentRandomFact.f);
+  }, false);
 };
 
-const WHEEL_PRIZES = ["+15 Credits", "Rare Fact", "+25 Credits", "Golden Fact", "+10 Credits", "Mega Fact"];
+const WHEEL_PRIZES = ["+1 Fact Key", "Rare Fact", "+2 Fact Keys", "Golden Fact", "+1 Fact Key", "Mega Fact"];
 const WHEEL_COLORS = ["#10b981", "#1e293b", "#f59e0b", "#0f172a", "#059669", "#d97706"];
 let wheelAngle = 0;
 let isSpinning = false;
@@ -519,7 +725,7 @@ function updateSpinBtn() {
     txt.textContent = "1 Free Spin available today!";
     btn.textContent = "🎡 Spin Now (Free)";
   } else {
-    txt.textContent = "Free daily spin used. Watch Ad for unlimited spins!";
+    txt.textContent = "Free daily spin used. Watch Ad for more spins!";
     btn.textContent = "▶ Watch Ad & Spin Wheel";
   }
 }
@@ -554,31 +760,22 @@ document.getElementById("spinActionBtn").onclick = () => {
     updateSpinBtn();
     runWheelAnimation();
   } else {
-    openStrictModal("Unlock Bonus Spin", "Watch 1 Rewarded Ad to spin the Lucky Fact Wheel!", () => runWheelAnimation());
+    openStrictModal("Unlock Bonus Spin", "Watch 1 Rewarded Ad to spin the Lucky Wheel!", () => runWheelAnimation(), false);
   }
 };
 
 document.getElementById("claimSpinRewardBtn").onclick = async () => {
   const ok = await triggerRewardedInterstitialAd();
   if (ok) {
-    addCredits(15);
+    addBonusKeys(1);
     document.getElementById("spinResultCard").classList.add("hidden");
-    alert("🎉 +15 Credits claimed!");
+    alert("🎉 +1 Free Fact Key claimed!");
+  } else {
+    alert("Watch the Rewarded Interstitial Ad completely to claim your key.");
   }
 };
 
-function getFreeScratchLeft() {
-  return Math.max(0, 2 - parseInt(localStorage.getItem(`ngfe_scratch_used_${todayKey}`) || "0", 10));
-}
-function initScratchCard() { loadNewScratchFact(); updateScratchUI(); }
-function updateScratchUI() {
-  const left = getFreeScratchLeft();
-  document.getElementById("scratchQuotaText").textContent =
-    left > 0 ? `${left} Free Scratch Card(s) left today` : "Free cards finished — Watch Ad for new Card";
-  document.getElementById("nextScratchBtn").textContent =
-    left > 0 ? "🪙 Next Free Scratch Card" : "▶ Watch Ad for New Scratch Card";
-}
-
+function initScratchCard() { loadNewScratchFact(); }
 function loadNewScratchFact() {
   currentScratchFact = dailyPool[Math.floor(Math.random() * dailyPool.length)] || { c: "WORLD", f: "Octopuses have three hearts and blue blood." };
   document.getElementById("scratchCatLabel").textContent = currentScratchFact.c.toUpperCase();
@@ -610,7 +807,7 @@ function loadNewScratchFact() {
     ctx.fill();
     if (!revealedOnce) {
       revealedOnce = true;
-      setTimeout(() => triggerInterstitialAd(), 2200);
+      setTimeout(() => triggerPolicySafeInterstitial(true), 2200);
     }
   };
 
@@ -619,37 +816,48 @@ function loadNewScratchFact() {
 }
 
 document.getElementById("nextScratchBtn").onclick = () => {
-  const left = getFreeScratchLeft();
-  if (left > 0) {
-    const used = parseInt(localStorage.getItem(`ngfe_scratch_used_${todayKey}`) || "0", 10);
-    localStorage.setItem(`ngfe_scratch_used_${todayKey}`, String(used + 1));
-    loadNewScratchFact();
-    updateScratchUI();
-  } else {
-    openStrictModal("Unlock New Scratch Card", "Watch 1 Rewarded Ad for a fresh Mystery Card.", () => loadNewScratchFact());
-  }
+  openStrictModal("New Scratch Card", "Watch 1 Rewarded Ad for a fresh Mystery Scratch Card.", () => loadNewScratchFact(), false);
 };
 
 document.getElementById("downloadScratchBtn").onclick = () => {
   if (!currentScratchFact) return;
   openStrictModal("Save Mystery Fact Card", "Watch 1 Rewarded Ad to save HD PNG.", () => {
     exportFactPng(currentScratchFact.c, 777, "", currentScratchFact.f);
-  });
+  }, false);
 };
 
-function openStrictModal(title, desc, onRewardSuccess) {
+function openStrictModal(title, desc, onRewardSuccess, allowBonusKey = false) {
   pendingRewardCallback = onRewardSuccess;
   document.getElementById("modalTitle").textContent = title;
   document.getElementById("modalDesc").textContent = desc;
   document.getElementById("adStatusMsg").textContent = "";
   document.getElementById("confirmWatchAdBtn").disabled = false;
+
+  const keyBtn = document.getElementById("useBonusKeyBtn");
+  if (allowBonusKey && getBonusKeys() > 0) {
+    keyBtn.classList.remove("hidden");
+    keyBtn.textContent = `🎟️ Use 1 Referral/Bonus Key (${getBonusKeys()} left)`;
+    keyBtn.onclick = () => {
+      addBonusKeys(-1);
+      const cb = pendingRewardCallback;
+      closeStrictModal();
+      if (cb) cb();
+    };
+  } else {
+    keyBtn.classList.add("hidden");
+  }
+
   document.getElementById("adModal").classList.remove("hidden");
+  showModalMrecBanner();
 }
 
-document.getElementById("cancelModalBtn").onclick = () => {
+function closeStrictModal() {
   document.getElementById("adModal").classList.add("hidden");
   pendingRewardCallback = null;
-};
+  showBottomAdaptiveBanner();
+}
+
+document.getElementById("cancelModalBtn").onclick = closeStrictModal;
 
 document.getElementById("confirmWatchAdBtn").onclick = async () => {
   const btn = document.getElementById("confirmWatchAdBtn");
@@ -659,13 +867,11 @@ document.getElementById("confirmWatchAdBtn").onclick = async () => {
   btn.disabled = false;
   if (ok && pendingRewardCallback) {
     const cb = pendingRewardCallback;
-    pendingRewardCallback = null;
-    document.getElementById("adModal").classList.add("hidden");
+    closeStrictModal();
     cb();
   }
 };
 
-// Native Android Save/Share + Browser Fallback
 async function exportFactPng(catName, num, title, text) {
   const canvas = document.getElementById("exportCanvas");
   const ctx = canvas.getContext("2d");
@@ -710,20 +916,10 @@ async function exportFactPng(catName, num, title, text) {
     try {
       const base64Data = dataUrl.split(",")[1];
       const fileName = `NewGlobalFactsEra_${num}_${Date.now()}.png`;
-      const saved = await Filesystem.writeFile({
-        path: fileName,
-        data: base64Data,
-        directory: "CACHE"
-      });
-      await Share.share({
-        title: `New Global Facts Era #${num}`,
-        url: saved.uri,
-        dialogTitle: "Save or Share HD Fact Card"
-      });
+      const saved = await Filesystem.writeFile({ path: fileName, data: base64Data, directory: "CACHE" });
+      await Share.share({ title: `New Global Facts Era #${num}`, url: saved.uri, dialogTitle: "Save or Share HD Fact Card" });
       return;
-    } catch (e) {
-      console.warn("Native share fallback:", e);
-    }
+    } catch (_) {}
   }
 
   const a = document.createElement("a");
@@ -733,21 +929,27 @@ async function exportFactPng(catName, num, title, text) {
 }
 
 document.querySelectorAll(".dock-btn").forEach((btn) => {
-  btn.onclick = () => {
+  btn.onclick = async () => {
+    if (!(await verifyInternetConnection())) return;
     document.querySelectorAll(".dock-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     document.querySelectorAll(".tab-view").forEach((v) => v.classList.add("hidden"));
     document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
     window.scrollTo(0, 0);
+    await triggerPolicySafeInterstitial(false);
   };
 });
 
-document.getElementById("notifBtn").onclick = () => setupDailyNotifications(true);
+document.getElementById("notifBtn").onclick = () => setupMorning6AMNotifications(true);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") triggerAppOpenAd();
+  if (document.visibilityState === "visible") {
+    verifyInternetConnection();
+    triggerAppOpenAd();
+  }
 });
 
-window.addEventListener("DOMContentLoaded", () => {
+window.addEventListener("DOMContentLoaded", async () => {
+  await verifyInternetConnection();
   initAllAds();
   bootstrapData();
 });
