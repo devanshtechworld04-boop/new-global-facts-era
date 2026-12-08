@@ -25,9 +25,100 @@ let pendingRewardCallback = null;
 let lastAppOpenTime = 0;
 let lastInterstitialTime = 0;
 let interstitialReady = false;
+let rewardedVideoReady = false;
 let rewardedInterstitialReady = false;
 
 const todayKey = new Date().toISOString().slice(0, 10);
+
+// ===== 0. BUILT-IN SOUND EFFECTS & AMBIENT MUSIC ENGINE =====
+const SoundFX = {
+  ctx: null,
+  enabled: localStorage.getItem("ngfe_sound") !== "off",
+  bgmTimer: null,
+  bgmPausedForAd: false,
+  noteIndex: 0,
+
+  ensureCtx() {
+    if (!this.enabled) return null;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  },
+
+  tone(freq, type, duration, vol = 0.08, delay = 0) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    try {
+      const t = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + duration + 0.03);
+    } catch (_) {}
+  },
+
+  playTap() {
+    this.tone(540, "sine", 0.07, 0.06);
+  },
+
+  playTick() {
+    this.tone(820, "triangle", 0.04, 0.05);
+  },
+
+  playScratch() {
+    this.tone(320 + Math.random() * 180, "sine", 0.03, 0.03);
+  },
+
+  playUnlock() {
+    this.tone(523.25, "sine", 0.18, 0.09, 0);
+    this.tone(659.25, "sine", 0.18, 0.09, 0.09);
+    this.tone(783.99, "sine", 0.28, 0.1, 0.18);
+  },
+
+  startBgm() {
+    if (!this.enabled || this.bgmTimer) return;
+    const scale = [261.63, 329.63, 392.0, 493.88, 392.0, 329.63, 293.66, 392.0];
+    this.bgmTimer = setInterval(() => {
+      if (!this.enabled || this.bgmPausedForAd || document.hidden) return;
+      const freq = scale[this.noteIndex % scale.length];
+      this.noteIndex++;
+      this.tone(freq, "sine", 1.4, 0.022, 0);
+    }, 1500);
+  },
+
+  stopBgm() {
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  },
+
+  toggle() {
+    this.enabled = !this.enabled;
+    localStorage.setItem("ngfe_sound", this.enabled ? "on" : "off");
+    const btn = document.getElementById("soundBtn");
+    if (btn) btn.textContent = this.enabled ? "🔊" : "🔇";
+    if (this.enabled) {
+      this.ensureCtx();
+      this.playUnlock();
+      this.startBgm();
+    } else {
+      this.stopBgm();
+    }
+  }
+};
 
 // ===== 1. MANDATORY DATA-ON VERIFICATION =====
 async function verifyInternetConnection() {
@@ -57,6 +148,7 @@ window.addEventListener("online", verifyInternetConnection);
 window.addEventListener("offline", verifyInternetConnection);
 setInterval(verifyInternetConnection, 10000);
 document.getElementById("retryNetBtn").onclick = async () => {
+  SoundFX.playTap();
   const ok = await verifyInternetConnection();
   if (ok) initAllAds();
 };
@@ -75,7 +167,7 @@ function setCatUnlocked(catId, val) {
   if (val > getCatUnlocked(catId)) localStorage.setItem(`ngfe_cat_${catId}`, String(val));
 }
 
-// ===== 3. LIVE ADMOB ENGINE & PRELOADER =====
+// ===== 3. LIVE ADMOB ENGINE + WATERFALL FALLBACK =====
 function getAdMob() { return window.Capacitor?.Plugins?.AdMob || null; }
 
 async function initAllAds() {
@@ -86,6 +178,7 @@ async function initAllAds() {
     await AdMob.initialize({ initializeForTesting: IS_TESTING_MODE });
     await showBottomAdaptiveBanner();
     preloadNextInterstitial();
+    preloadRewardedVideo();
     preloadRewardedInterstitial();
     setTimeout(() => triggerAppOpenAd(), 1200);
   } catch (e) {
@@ -134,6 +227,17 @@ async function preloadNextInterstitial() {
   }
 }
 
+async function preloadRewardedVideo() {
+  const AdMob = getAdMob();
+  if (!AdMob) return;
+  try {
+    await AdMob.prepareRewardVideoAd({ adId: AD_IDS.rewarded, isTesting: IS_TESTING_MODE });
+    rewardedVideoReady = true;
+  } catch (_) {
+    rewardedVideoReady = false;
+  }
+}
+
 async function preloadRewardedInterstitial() {
   const AdMob = getAdMob();
   if (!AdMob) return;
@@ -155,9 +259,13 @@ async function triggerAppOpenAd() {
     await AdMob.loadAppOpen({ adId: AD_IDS.appOpen });
     const status = await AdMob.isAppOpenLoaded();
     if (status?.value) {
+      SoundFX.bgmPausedForAd = true;
       await AdMob.showAppOpen();
+      SoundFX.bgmPausedForAd = false;
     }
-  } catch (_) {}
+  } catch (_) {
+    SoundFX.bgmPausedForAd = false;
+  }
 }
 
 async function triggerPolicySafeInterstitial(force = false) {
@@ -172,9 +280,12 @@ async function triggerPolicySafeInterstitial(force = false) {
       await AdMob.prepareInterstitial({ adId: AD_IDS.interstitial, isTesting: IS_TESTING_MODE });
     }
     interstitialReady = false;
+    SoundFX.bgmPausedForAd = true;
     await AdMob.showInterstitial();
+    SoundFX.bgmPausedForAd = false;
     setTimeout(preloadNextInterstitial, 1000);
   } catch (_) {
+    SoundFX.bgmPausedForAd = false;
     preloadNextInterstitial();
   }
 }
@@ -190,6 +301,7 @@ function triggerRewardedInterstitialAd() {
     const finish = async (ok) => {
       if (done) return;
       done = true;
+      SoundFX.bgmPausedForAd = false;
       for (const h of handles) { try { await h.remove(); } catch (_) {} }
       setTimeout(preloadRewardedInterstitial, 1000);
       resolve(ok);
@@ -202,6 +314,7 @@ function triggerRewardedInterstitialAd() {
         await AdMob.prepareRewardInterstitialAd({ adId: AD_IDS.rewardedInterstitial, isTesting: IS_TESTING_MODE });
       }
       rewardedInterstitialReady = false;
+      SoundFX.bgmPausedForAd = true;
       await AdMob.showRewardInterstitialAd();
     } catch (_) {
       await finish(false);
@@ -209,6 +322,7 @@ function triggerRewardedInterstitialAd() {
   });
 }
 
+// Primary Rewarded Video + Automatic Rewarded Interstitial Waterfall Fallback
 function triggerStrictRewardedAd(onStatus) {
   return new Promise(async (resolve) => {
     if (!(await verifyInternetConnection())) {
@@ -228,28 +342,50 @@ function triggerStrictRewardedAd(onStatus) {
     const finish = async (ok) => {
       if (settled) return;
       settled = true;
+      SoundFX.bgmPausedForAd = false;
       for (const h of handles) { try { await h.remove(); } catch (_) {} }
+      setTimeout(preloadRewardedVideo, 1200);
       resolve(ok);
     };
+
     try {
-      onStatus("Loading Rewarded Video Ad...");
+      onStatus("Loading Rewarded Ad...");
       handles.push(await AdMob.addListener("onRewardedVideoAdReward", () => { earned = true; }));
       handles.push(await AdMob.addListener("onRewardedVideoAdDismissed", () => {
         if (earned) finish(true);
         else { onStatus("Ad closed early! Watch full video to unlock."); finish(false); }
       }));
-      handles.push(await AdMob.addListener("onRewardedVideoAdFailedToLoad", () => {
-        onStatus("Ad not ready yet. Please try again in a few seconds."); finish(false);
+      handles.push(await AdMob.addListener("onRewardedVideoAdFailedToLoad", async () => {
+        onStatus("Trying backup Rewarded Ad...");
+        const fallbackOk = await triggerRewardedInterstitialAd();
+        if (fallbackOk) finish(true);
+        else {
+          onStatus("Ad inventory warming up (new AdMob ID). Try again shortly.");
+          finish(false);
+        }
       }));
       handles.push(await AdMob.addListener("onRewardedVideoAdFailedToShow", () => {
-        onStatus("Unable to display ad. Retry."); finish(false);
+        onStatus("Unable to display ad right now. Retry."); finish(false);
       }));
-      await AdMob.prepareRewardVideoAd({ adId: AD_IDS.rewarded, isTesting: IS_TESTING_MODE });
+
+      if (!rewardedVideoReady) {
+        await AdMob.prepareRewardVideoAd({ adId: AD_IDS.rewarded, isTesting: IS_TESTING_MODE });
+      }
+      rewardedVideoReady = false;
+      SoundFX.bgmPausedForAd = true;
       onStatus("Playing video ad...");
       await AdMob.showRewardVideoAd();
-    } catch (_) {
-      onStatus("Internet connection required.");
-      await finish(false);
+    } catch (err) {
+      // Fallback to Rewarded Interstitial if primary Rewarded Video throws No Fill
+      onStatus("Loading backup Rewarded Ad...");
+      const fallbackOk = await triggerRewardedInterstitialAd();
+      if (fallbackOk) {
+        await finish(true);
+      } else {
+        const reason = err?.message ? ` (${err.message})` : "";
+        onStatus(`Ad not filled yet by AdMob${reason}. Try again in a moment.`);
+        await finish(false);
+      }
     }
   });
 }
@@ -321,7 +457,7 @@ async function setupMorning6AMNotifications(testImmediate = false) {
   } catch (err) {
     console.warn("Notification error:", err);
   }
-}
+                        }
 // ===== 5. ZERO-SERVER REFERRAL & INVITE UNLOCK SYSTEM =====
 function initReferralSystem() {
   let myCode = localStorage.getItem("ngfe_my_ref_code");
@@ -344,6 +480,7 @@ function initReferralSystem() {
   document.getElementById("refUnlockStats").textContent = `Friends Invited: ${invitedCount} (+${invitedCount * 10} Free Keys Earned)`;
 
   document.getElementById("shareInviteBtn").onclick = async () => {
+    SoundFX.playTap();
     const playUrl = `https://play.google.com/store/apps/details?id=com.devansh.newglobalfactsera&referrer=utm_source%3Dinvite%26utm_content%3D${myCode}`;
     const msg = `🌍 Discover 10 Lakh+ Mind-Blowing Verified Facts on *New Global Facts Era*!\n\nUse my Invite Code: *${myCode}* to get 5 FREE Bonus Facts!\nDownload now: ${playUrl}`;
 
@@ -361,6 +498,7 @@ function initReferralSystem() {
   };
 
   document.getElementById("copyAckKeyBtn").onclick = async () => {
+    SoundFX.playUnlock();
     if (navigator.clipboard) await navigator.clipboard.writeText(ackKey).catch(() => {});
     if (!localStorage.getItem("ngfe_welcome_claimed")) {
       localStorage.setItem("ngfe_welcome_claimed", "1");
@@ -372,6 +510,7 @@ function initReferralSystem() {
   };
 
   document.getElementById("redeemFriendKeyBtn").onclick = () => {
+    SoundFX.playTap();
     const input = document.getElementById("friendKeyInput").value.trim().toUpperCase();
     if (!/^K\d{6}$/.test(input)) {
       alert("Enter a valid 6-digit Friend Unlock Key (e.g. K482915).");
@@ -395,12 +534,19 @@ function initReferralSystem() {
     document.getElementById("refUnlockStats").textContent = `Friends Invited: ${newCount} (+${newCount * 10} Free Keys Earned)`;
     document.getElementById("friendKeyInput").value = "";
     addBonusKeys(10);
+    SoundFX.playUnlock();
     alert("🎉 Verified! +10 Free Fact Keys unlocked!");
   };
 }
 
 // ===== 6. BOOTSTRAP DATA =====
 async function bootstrapData() {
+  const sBtn = document.getElementById("soundBtn");
+  if (sBtn) {
+    sBtn.textContent = SoundFX.enabled ? "🔊" : "🔇";
+    sBtn.onclick = () => SoundFX.toggle();
+  }
+
   document.getElementById("bonusKeysCount").textContent = getBonusKeys();
   document.getElementById("todayDateLabel").textContent = new Date().toDateString();
 
@@ -447,12 +593,15 @@ function renderDailyTab() {
   document.getElementById("dailyText").textContent = heroFact.f;
 
   document.getElementById("downloadDailyBtn").onclick = () => {
+    SoundFX.playTap();
     openStrictModal("Save Daily Fact Card", "Watch 1 Rewarded Ad to generate & save this HD Card.", () => {
+      SoundFX.playUnlock();
       exportFactPng(heroFact.c, daySeed % 9999, heroFact.t, heroFact.f);
     }, false);
   };
 
   document.getElementById("claimDailyBtn").onclick = async () => {
+    SoundFX.playTap();
     const claimedKey = `ngfe_daily_claimed_${todayKey}`;
     if (localStorage.getItem(claimedKey)) {
       alert("Already claimed today's streak key!");
@@ -462,9 +611,10 @@ function renderDailyTab() {
     if (ok) {
       localStorage.setItem(claimedKey, "1");
       addBonusKeys(1);
+      SoundFX.playUnlock();
       alert("🔥 +1 Free Fact Key added!");
     } else {
-      alert("Watch the Rewarded Interstitial Ad completely to claim your key.");
+      alert("Ad not filled yet or closed early. Try again shortly.");
     }
   };
 
@@ -487,7 +637,9 @@ function renderDailyTab() {
         <div class="card-footer"><button class="mini-dl">⬇ HD Card (Ad)</button></div>
       `;
       card.querySelector(".mini-dl").onclick = () => {
+        SoundFX.playTap();
         openStrictModal("Save Fact Card", "Watch 1 Rewarded Ad to save HD PNG.", () => {
+          SoundFX.playUnlock();
           exportFactPng(item.c, i, item.t, item.f);
         }, false);
       };
@@ -501,7 +653,9 @@ function renderDailyTab() {
         <button class="btn-gold full-btn">▶ Watch 1 Ad to Unlock Fact #${i}</button>
       `;
       card.querySelector("button").onclick = () => {
+        SoundFX.playTap();
         openStrictModal(`Unlock Morning Fact #${i}`, "Watch 1 Rewarded Video Ad to unlock this 1 fact.", () => {
+          SoundFX.playUnlock();
           unlockedDaily.push(i);
           localStorage.setItem(`ngfe_daily_unlocked_${todayKey}`, JSON.stringify(unlockedDaily));
           renderDailyTab();
@@ -529,6 +683,7 @@ function renderCategoriesGrid(filter = "") {
         </div>
       `;
       tile.onclick = async () => {
+        SoundFX.playTap();
         if (!(await verifyInternetConnection())) return;
         await triggerPolicySafeInterstitial(true);
         openCategoryReader(cat);
@@ -569,6 +724,7 @@ async function openCategoryReader(cat) {
     sel.appendChild(o);
   }
   sel.onchange = async (e) => {
+    SoundFX.playTap();
     activePage = parseInt(e.target.value, 10);
     await triggerPolicySafeInterstitial(false);
     renderCategoryPage();
@@ -604,7 +760,9 @@ async function renderCategoryPage() {
         <div class="card-footer"><button class="mini-dl">⬇ HD Card (Ad)</button></div>
       `;
       card.querySelector(".mini-dl").onclick = () => {
+        SoundFX.playTap();
         openStrictModal("Save HD Fact Card", "Watch 1 Rewarded Ad to save this HD PNG card.", () => {
+          SoundFX.playUnlock();
           exportFactPng(activeCat.name, num, item.t, item.f);
         }, false);
       };
@@ -619,11 +777,13 @@ async function renderCategoryPage() {
         <button class="btn-gold full-btn">▶ ${isNextInLine ? `Watch 1 Ad to Unlock Fact #${num}` : `Unlock Fact #${unlockedMax + 1} First (1 Ad)`}</button>
       `;
       card.querySelector("button").onclick = () => {
+        SoundFX.playTap();
         const targetNum = unlockedMax + 1;
         openStrictModal(
           `Unlock Fact #${targetNum}`,
           `Watch 1 Rewarded Video Ad to unlock 1 fact (#${targetNum}).`,
           () => {
+            SoundFX.playUnlock();
             setCatUnlocked(activeCat.id, targetNum);
             renderCategoryPage();
           },
@@ -642,14 +802,17 @@ async function renderCategoryPage() {
 }
 
 document.getElementById("backToCatsBtn").onclick = async () => {
+  SoundFX.playTap();
   await triggerPolicySafeInterstitial(false);
   document.getElementById("catReaderView").classList.add("hidden");
   document.getElementById("catDirectoryView").classList.remove("hidden");
 };
 document.getElementById("prevPageBtn").onclick = async () => {
+  SoundFX.playTap();
   if (activePage > 1) { activePage--; await triggerPolicySafeInterstitial(false); renderCategoryPage(); window.scrollTo(0, 0); }
 };
 document.getElementById("nextPageBtn").onclick = async () => {
+  SoundFX.playTap();
   if (activePage < Math.ceil(activeCat.count / PAGE_SIZE)) { activePage++; await triggerPolicySafeInterstitial(false); renderCategoryPage(); window.scrollTo(0, 0); }
 };
 
@@ -657,8 +820,10 @@ document.getElementById("nextPageBtn").onclick = async () => {
 function pickRandomFact(isUserTap = true) {
   if (!dailyPool.length) return;
   if (isUserTap) {
+    SoundFX.playTap();
     if (freeRandomLeft <= 0) {
       openStrictModal("Unlock Next Random Fact", "Watch 1 Rewarded Ad to reveal the next random fact.", () => {
+        SoundFX.playUnlock();
         showRandomCard();
       }, true);
       return;
@@ -679,8 +844,10 @@ function showRandomCard() {
 
 document.getElementById("shuffleFactBtn").onclick = () => pickRandomFact(true);
 document.getElementById("downloadRandomBtn").onclick = () => {
+  SoundFX.playTap();
   if (!currentRandomFact) return;
   openStrictModal("Save Random Fact Card", "Watch 1 Rewarded Ad to save HD PNG.", () => {
+    SoundFX.playUnlock();
     exportFactPng(currentRandomFact.c, 101, currentRandomFact.t, currentRandomFact.f);
   }, false);
 };
@@ -689,6 +856,7 @@ const WHEEL_PRIZES = ["+1 Fact Key", "Rare Fact", "+2 Fact Keys", "Golden Fact",
 const WHEEL_COLORS = ["#10b981", "#1e293b", "#f59e0b", "#0f172a", "#059669", "#d97706"];
 let wheelAngle = 0;
 let isSpinning = false;
+let lastTickSector = -1;
 
 function initSpinWheel() { drawWheel(); updateSpinBtn(); }
 function drawWheel() {
@@ -740,10 +908,16 @@ function runWheelAnimation() {
   function frame(now) {
     const p = Math.min(1, (now - t0) / duration);
     wheelAngle = start + (target - start) * (1 - Math.pow(1 - p, 3));
+    const sector = Math.floor((wheelAngle % (2 * Math.PI)) / (Math.PI / 3));
+    if (sector !== lastTickSector) {
+      lastTickSector = sector;
+      SoundFX.playTick();
+    }
     drawWheel();
     if (p < 1) requestAnimationFrame(frame);
     else {
       isSpinning = false;
+      SoundFX.playUnlock();
       const fact = dailyPool[Math.floor(Math.random() * dailyPool.length)] || { f: "Knowledge is power!" };
       const prize = WHEEL_PRIZES[Math.floor(Math.random() * WHEEL_PRIZES.length)];
       document.getElementById("spinPrizeBadge").textContent = `WON: ${prize.toUpperCase()}`;
@@ -755,6 +929,7 @@ function runWheelAnimation() {
 }
 
 document.getElementById("spinActionBtn").onclick = () => {
+  SoundFX.playTap();
   if (hasFreeSpinToday()) {
     localStorage.setItem(`ngfe_free_spin_${todayKey}`, "1");
     updateSpinBtn();
@@ -765,13 +940,15 @@ document.getElementById("spinActionBtn").onclick = () => {
 };
 
 document.getElementById("claimSpinRewardBtn").onclick = async () => {
+  SoundFX.playTap();
   const ok = await triggerRewardedInterstitialAd();
   if (ok) {
     addBonusKeys(1);
+    SoundFX.playUnlock();
     document.getElementById("spinResultCard").classList.add("hidden");
     alert("🎉 +1 Free Fact Key claimed!");
   } else {
-    alert("Watch the Rewarded Interstitial Ad completely to claim your key.");
+    alert("Ad not filled yet or closed early. Try again shortly.");
   }
 };
 
@@ -797,6 +974,7 @@ function loadNewScratchFact() {
   ctx.fillText("🪙 SCRATCH HERE TO REVEAL", 170, 115);
 
   let revealedOnce = false;
+  let lastScratchSound = 0;
   const scratchAt = (clientX, clientY) => {
     const rect = canvas.getBoundingClientRect();
     const x = ((clientX - rect.left) / rect.width) * 340;
@@ -805,8 +983,16 @@ function loadNewScratchFact() {
     ctx.beginPath();
     ctx.arc(x, y, 26, 0, Math.PI * 2);
     ctx.fill();
+
+    const now = Date.now();
+    if (now - lastScratchSound > 90) {
+      lastScratchSound = now;
+      SoundFX.playScratch();
+    }
+
     if (!revealedOnce) {
       revealedOnce = true;
+      SoundFX.playUnlock();
       setTimeout(() => triggerPolicySafeInterstitial(true), 2200);
     }
   };
@@ -816,12 +1002,18 @@ function loadNewScratchFact() {
 }
 
 document.getElementById("nextScratchBtn").onclick = () => {
-  openStrictModal("New Scratch Card", "Watch 1 Rewarded Ad for a fresh Mystery Scratch Card.", () => loadNewScratchFact(), false);
+  SoundFX.playTap();
+  openStrictModal("New Scratch Card", "Watch 1 Rewarded Ad for a fresh Mystery Scratch Card.", () => {
+    SoundFX.playUnlock();
+    loadNewScratchFact();
+  }, false);
 };
 
 document.getElementById("downloadScratchBtn").onclick = () => {
+  SoundFX.playTap();
   if (!currentScratchFact) return;
   openStrictModal("Save Mystery Fact Card", "Watch 1 Rewarded Ad to save HD PNG.", () => {
+    SoundFX.playUnlock();
     exportFactPng(currentScratchFact.c, 777, "", currentScratchFact.f);
   }, false);
 };
@@ -857,9 +1049,13 @@ function closeStrictModal() {
   showBottomAdaptiveBanner();
 }
 
-document.getElementById("cancelModalBtn").onclick = closeStrictModal;
+document.getElementById("cancelModalBtn").onclick = () => {
+  SoundFX.playTap();
+  closeStrictModal();
+};
 
 document.getElementById("confirmWatchAdBtn").onclick = async () => {
+  SoundFX.playTap();
   const btn = document.getElementById("confirmWatchAdBtn");
   const status = document.getElementById("adStatusMsg");
   btn.disabled = true;
@@ -930,6 +1126,7 @@ async function exportFactPng(catName, num, title, text) {
 
 document.querySelectorAll(".dock-btn").forEach((btn) => {
   btn.onclick = async () => {
+    SoundFX.playTap();
     if (!(await verifyInternetConnection())) return;
     document.querySelectorAll(".dock-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -940,7 +1137,16 @@ document.querySelectorAll(".dock-btn").forEach((btn) => {
   };
 });
 
-document.getElementById("notifBtn").onclick = () => setupMorning6AMNotifications(true);
+document.getElementById("notifBtn").onclick = () => {
+  SoundFX.playTap();
+  setupMorning6AMNotifications(true);
+};
+
+// Start subtle background music on first user interaction
+document.addEventListener("pointerdown", () => {
+  if (SoundFX.enabled) SoundFX.startBgm();
+}, { once: true });
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     verifyInternetConnection();
@@ -953,3 +1159,4 @@ window.addEventListener("DOMContentLoaded", async () => {
   initAllAds();
   bootstrapData();
 });
+ 
