@@ -1,4 +1,4 @@
-name: Build New Global Facts Era
+name: Build New Global Facts Era Production
 
 on:
   push:
@@ -34,7 +34,34 @@ jobs:
           npm install
           npx cap add android
 
-      - name: Configure AndroidManifest Safely
+      - name: Generate Release Keystore & Configure Signing
+        run: |
+          keytool -genkeypair -v -keystore release-keystore.jks -alias devansh_key -keyalg RSA -keysize 2048 -validity 10000 -storepass DevanshFacts2026 -keypass DevanshFacts2026 -dname "CN=Devansh Tech World, OU=Apps, O=New Global Facts Era, L=Hyderabad, S=Telangana, C=IN"
+          cp release-keystore.jks android/app/release-keystore.jks
+          python3 - << 'EOF'
+          import re
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              text = f.read()
+
+          signing_block = """    signingConfigs {
+                  release {
+                      storeFile file("release-keystore.jks")
+                      storePassword "DevanshFacts2026"
+                      keyAlias "devansh_key"
+                      keyPassword "DevanshFacts2026"
+                  }
+              }
+              buildTypes {"""
+
+          text = re.sub(r'\bbuildTypes\s*\{', signing_block, text, count=1)
+          text = re.sub(r'(buildTypes\s*\{[\s\S]*?\brelease\s*\{)', r'\1\n            signingConfig signingConfigs.release', text, count=1)
+
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(text)
+          EOF
+
+      - name: Configure Live AdMob App ID & Permissions
         run: |
           python3 - << 'EOF'
           import xml.etree.ElementTree as ET
@@ -49,26 +76,28 @@ jobs:
               el.set(f"{ns}name", perm)
 
           app = root.find("application")
-          meta = ET.SubElement(app, "meta-data")
-          meta.set(f"{ns}name", "com.google.android.gms.ads.APPLICATION_ID")
-          meta.set(f"{ns}value", "ca-app-pub-3940256099942544~3347511713")
+          admob_meta = ET.SubElement(app, "meta-data")
+          admob_meta.set(f"{ns}name", "com.google.android.gms.ads.APPLICATION_ID")
+          admob_meta.set(f"{ns}value", "ca-app-pub-1635608292099840~9639352026")
 
           tree.write(path, encoding="utf-8", xml_declaration=True)
           EOF
           npx cap sync android
 
-      - name: Build Debug APK & Release AAB
+      - name: Build Signed AAB, Signed APK & Debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease -x lintVitalRelease
+          ./gradlew assembleDebug assembleRelease bundleRelease -x lintVitalRelease
 
-      - name: Publish Direct APK & AAB Release
+      - name: Publish Play Store Files to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: New Global Facts Era v1.0.${{ github.run_number }}
+          name: New Global Facts Era PlayStore v1.0.${{ github.run_number }}
           files: |
-            android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/bundle/release/app-release.aab
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+            release-keystore.jks
             
