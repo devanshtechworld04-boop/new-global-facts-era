@@ -1,5 +1,6 @@
 import os
 import re
+import math
 import json
 import time
 import hashlib
@@ -9,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
 import urllib.parse
 
-USER_AGENT = "NewGlobalFactsEraBot/4.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
+USER_AGENT = "NewGlobalFactsEraBot/5.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
 API_URL = "https://en.wikipedia.org/w/api.php"
 
 CATEGORY_SEEDS = {
@@ -65,11 +66,66 @@ CATEGORY_SEEDS = {
     ]
 }
 
+CATEGORY_HOOKS = {
+    "science": [
+        "Amazing Science Truth", "Did You Know? • Science",
+        "Fascinating Physics & Chemistry", "Surprising Scientific Fact",
+        "How Nature Really Works"
+    ],
+    "history": [
+        "Untold History Fact", "Did You Know? • History",
+        "Incredible Past Discovery", "Surprising Historical Truth",
+        "Flashback to Ancient Times"
+    ],
+    "geography": [
+        "Amazing Earth Fact", "Did You Know? • Geography",
+        "Incredible World Wonder", "Surprising Planet Fact",
+        "Hidden Geography Secret"
+    ],
+    "space_astronomy": [
+        "Mind-Blowing Space Fact", "Did You Know? • Universe",
+        "Deep Space Discovery", "Surprising Cosmos Truth",
+        "Beyond Our Planet"
+    ],
+    "human_body": [
+        "Human Body Superpower", "Did You Know? • Your Body",
+        "Amazing Biology Secret", "Surprising Health & Body Fact",
+        "Inside the Human Body"
+    ],
+    "animals": [
+        "Wild Animal Secret", "Did You Know? • Wildlife",
+        "Incredible Creature Fact", "Surprising Animal Behavior",
+        "Nature's Hidden Talent"
+    ],
+    "technology_ai": [
+        "Future Tech & AI Fact", "Did You Know? • Technology",
+        "Amazing Innovation Story", "Surprising Digital Truth",
+        "Behind Modern Tech"
+    ],
+    "nature_environment": [
+        "Mother Nature Secret", "Did You Know? • Nature",
+        "Incredible Earth Phenomenon", "Surprising Climate & Forest Fact",
+        "Wild Planet Wonder"
+    ],
+    "world_records": [
+        "Unbelievable World Record", "Did You Know? • Extreme Fact",
+        "Record-Breaking Wonder", "Surprising Global Extreme",
+        "Biggest & Fastest on Earth"
+    ],
+    "general_knowledge": [
+        "Smart General Knowledge", "Did You Know? • World Fact",
+        "Surprising Everyday Truth", "Fascinating Global Trivia",
+        "Quick Brain Booster"
+    ]
+}
+
 REJECT_PHRASES = (
+    # Administrative places
     "is a village in", "is a commune in", "is a municipality in",
     "is a census-designated place", "is a town in", "is an unincorporated community",
     "is a district in", "is a parish in", "is a ward of", "is a suburb of",
     "is a populated place", "is a locality in", "is a settlement in", "coordinates",
+    # Biographies & professions
     "professor", "mathematician", "engineer", "scientist", "physicist",
     "chemist", "biologist", "historian", "philosopher", "researcher",
     "astronomer", "geologist", "botanist", "zoologist", "psychologist",
@@ -87,6 +143,14 @@ REJECT_PHRASES = (
     "is a russian", "is an american", "is a british", "is a german",
     "is a french", "is an indian", "is a chinese", "is a japanese",
     "was a russian", "was an american", "was a british", "was a german",
+    # Dry taxonomy & Latin species entries
+    "also known as the", "is a species of", "is an extinct species",
+    "is a genus of", "is a family of", "in the family", "subfamily",
+    "endemic to", "native to", "described in 1", "described in 2",
+    "binomial name", "type species", "taxonomic",
+    # List intros & meta Wikipedia text
+    "listed below", "shown below", "table below", "following list",
+    "in order of", "sorted by", "ranked by", "consists of the following",
     "may refer to", "disambiguation", "list of", "this article",
     "the following is", "see also", "isbn", "album by", "song by",
     "single by", "film directed by", "television series", "episode of",
@@ -99,12 +163,13 @@ CURIOSITY_MARKERS = (
     "brightest", "hottest", "coldest", "strongest", "loudest", "rarest",
     "only ", "first ", "never ", "without ", "more than", "less than",
     "up to ", "times ", "percent", "%", "million", "billion", "thousand",
-    "species", "planet", "star", "galaxy", "brain", "heart", "blood",
+    "planet", "star", "galaxy", "brain", "heart", "blood",
     "ocean", "earth", "sun", "moon", "water", "light", "sound", "heat",
     "energy", "atom", "cell", "dna", "gravity", "oxygen", "carbon",
     "survive", "produce", "contain", "reach", "travel", "generate", "emit"
 )
 
+TAXONOMY_PAREN = re.compile(r"\([A-Z][a-z]+(?:idae|inae|ales|formes|phyta|mycota)\)")
 ABBREV_PATTERN = re.compile(
     r"\b(Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|Mt|vs|etc|ca|approx|No|Vol|Fig|U\.S|U\.K)\.",
     re.IGNORECASE
@@ -159,7 +224,9 @@ def clean_sentence(raw_text):
         return None
     if text.count("(") != text.count(")"):
         return None
-    if any(ch in text for ch in ("{", "}", "|", "=", "\\", "http", "www.", ";")):
+    if any(ch in text for ch in ("{", "}", "|", "=", "\\", "http", "www.", ";", "–", "—")):
+        return None
+    if TAXONOMY_PAREN.search(text):
         return None
     if text.startswith(("Dr.", "Prof.", "Sir ", "Lord ", "NASA ", "Russian ", "American ", "British ")):
         return None
@@ -187,14 +254,18 @@ def split_into_clean_sentences(extract):
     return results
 
 
-def make_hook(sentence):
-    for sep in (", which ", ", and ", " because ", " while ", ", "):
-        if sep in sentence:
-            head = sentence.split(sep, 1)[0].strip()
-            if 25 <= len(head) <= 70:
-                return head
-    words = sentence.rstrip(".!").split()
-    return " ".join(words[:9]) + ("..." if len(words) > 9 else "")
+def make_hook(sentence, cat_key, idx):
+    num_match = re.search(
+        r"\b(\d+(?:,\d+)*(?:\.\d+)?\s*(?:%|percent|million|billion|thousand|times|years|days|hours|kilometres|kilometers|miles|degrees))\b",
+        sentence,
+        re.IGNORECASE
+    )
+    if num_match:
+        highlight = num_match.group(1).strip()
+        return f"Did You Know? • {highlight[0].upper() + highlight[1:]}"
+
+    hooks = CATEGORY_HOOKS.get(cat_key, CATEGORY_HOOKS["general_knowledge"])
+    return hooks[idx % len(hooks)]
 
 
 def fetch_batch_extracts(category_title, gcmcontinue=None):
@@ -272,13 +343,13 @@ def collect_facts(cat_key, target_count, seen_hashes):
                 if len(collected) < target_count:
                     if next_token:
                         cat_queue.append((cat_name, next_token))
-                    if token is None and len(visited_cats) < 10000:
+                    if token is None and len(visited_cats) < 12000:
                         for sub in fetch_subcategories(cat_name):
                             if sub not in visited_cats:
                                 visited_cats.add(sub)
                                 cat_queue.append((sub, None))
 
-        print(f"[{cat_key}] {len(collected)} / {target_count} easy facts ready...")
+        print(f"[{cat_key}] {len(collected)} / {target_count} curiosity facts ready...")
 
     return collected[:target_count]
 
@@ -306,7 +377,6 @@ def inspect_existing_json(path):
     else:
         items = []
 
-    existing_count = len(items)
     sample = items[0] if items else ""
 
     if isinstance(sample, dict):
@@ -341,7 +411,6 @@ def inspect_existing_json(path):
             "mode": "dict",
             "wrapper_key": wrapper_key,
             "meta": meta,
-            "existing_count": existing_count,
             "text_key": text_key,
             "title_key": title_key,
             "id_key": id_key,
@@ -352,12 +421,11 @@ def inspect_existing_json(path):
     return {
         "mode": "string",
         "wrapper_key": wrapper_key,
-        "meta": meta,
-        "existing_count": existing_count
+        "meta": meta
     }
 
 
-def format_and_save(path, sentences, schema):
+def format_and_save(path, sentences, schema, cat_key):
     if schema["mode"] == "string":
         formatted_items = sentences
     else:
@@ -367,7 +435,7 @@ def format_and_save(path, sentences, schema):
             if schema["id_key"]:
                 obj[schema["id_key"]] = str(idx) if schema["id_is_str"] else idx
             if schema["title_key"]:
-                obj[schema["title_key"]] = make_hook(sent)
+                obj[schema["title_key"]] = make_hook(sent, cat_key, idx)
             obj[schema["text_key"]] = sent
             formatted_items.append(obj)
 
@@ -399,22 +467,27 @@ def main():
     if not json_files:
         raise RuntimeError(f"No JSON files found inside {args.raw_dir}/")
 
+    per_file_target = (
+        args.override_count
+        if args.override_count > 0
+        else math.ceil(1000000 / len(json_files))
+    )
+
     seen_hashes = set()
     total_replaced = 0
 
     for fpath in json_files:
         fname = os.path.basename(fpath)
         schema = inspect_existing_json(fpath)
-        target_count = args.override_count if args.override_count > 0 else max(schema["existing_count"], 1000)
         cat_key = detect_category_key(fname)
 
-        print(f"Updating {fpath} -> category={cat_key}, target={target_count}, format={schema['mode']}")
-        clean_sentences = collect_facts(cat_key, target_count, seen_hashes)
-        format_and_save(fpath, clean_sentences, schema)
+        print(f"Updating {fpath} -> category={cat_key}, target={per_file_target}")
+        clean_sentences = collect_facts(cat_key, per_file_target, seen_hashes)
+        format_and_save(fpath, clean_sentences, schema, cat_key)
         total_replaced += len(clean_sentences)
-        print(f"Saved {len(clean_sentences)} easy facts into {fpath}")
+        print(f"Saved {len(clean_sentences)} curiosity facts into {fpath}")
 
-    print(f"ALL DONE! Total easy-to-read facts updated in raw_facts/: {total_replaced}")
+    print(f"ALL DONE! Total curiosity facts updated: {total_replaced}")
 
 
 if __name__ == "__main__":
