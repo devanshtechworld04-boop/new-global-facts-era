@@ -5,74 +5,93 @@ import time
 import random
 import hashlib
 import argparse
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
 import urllib.parse
 
-USER_AGENT = "NewGlobalFactsEraBot/6.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
+USER_AGENT = "NewGlobalFactsEraBot/7.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
 API_URL = "https://en.wikipedia.org/w/api.php"
 
-CATEGORY_SEEDS = {
+SEARCH_QUERIES = {
     "science": [
-        "Physics", "Chemistry", "Biology", "Scientific_phenomena",
-        "Materials_science", "Genetics", "Quantum_mechanics",
-        "Thermodynamics", "Optics", "Acoustics", "Chemical_elements",
-        "Electricity", "Magnetism", "Nuclear_physics", "Fluid_dynamics"
+        "quantum mechanics physics", "chemical reaction element", "speed of light sound",
+        "thermodynamics heat energy", "magnetism electricity", "nuclear fusion fission",
+        "genetics dna mutation", "optics laser wavelength", "superconductor plasma",
+        "periodic table metal", "gravity relativity", "crystal molecule atom",
+        "acoustics frequency wave", "radioactive isotope", "bioluminescence chemistry",
+        "absolute zero temperature", "electromagnetic spectrum", "catalyst enzyme"
     ],
     "history": [
-        "Ancient_history", "Medieval_history", "Archaeological_discoveries",
-        "Inventions", "Historical_events", "Civilizations",
-        "Ancient_Egypt", "Roman_Empire", "Industrial_Revolution",
-        "Ancient_Greece", "Byzantine_Empire", "Maritime_history", "History_of_science"
+        "ancient civilization empire", "archaeological discovery tomb", "historical invention",
+        "ancient egypt pharaoh", "roman empire architecture", "industrial revolution",
+        "ancient greece philosophy", "medieval castle kingdom", "world war secret",
+        "silk road trade", "mesopotamia babylon", "maya aztec inca",
+        "bronze age iron age", "ancient library manuscript", "maritime exploration",
+        "renaissance discovery", "ancient olympics", "viking expedition"
     ],
     "geography": [
-        "Landforms", "Rivers", "Mountains", "Islands",
-        "Deserts", "Oceans", "Natural_wonders",
-        "Waterfalls", "Caves", "Lakes", "Peninsulas",
-        "Canyons", "Volcanic_landforms", "Islands_of_the_Pacific_Ocean"
+        "largest river world", "highest mountain peak", "deepest ocean trench",
+        "largest desert earth", "volcanic island eruption", "waterfall height",
+        "glacier ice sheet", "canyon gorge depth", "coral reef ecosystem",
+        "tectonic plate earthquake", "archipelago islands", "peninsula strait",
+        "geyser hot spring", "rainforest biodiversity", "underground cave system",
+        "largest lake freshwater", "mountain range altitude", "antarctica arctic"
     ],
     "space_astronomy": [
-        "Astronomy", "Solar_System", "Exoplanets", "Galaxies",
-        "Stars", "Black_holes", "Nebulae", "Moons",
-        "Comets", "Cosmology", "Planets", "Asteroids",
-        "Space_exploration", "Supernovae", "Constellations"
+        "planet solar system", "black hole gravity", "galaxy milky way",
+        "exoplanet star system", "supernova neutron star", "nebula star formation",
+        "moon orbit crater", "comet asteroid belt", "spacecraft nasa mission",
+        "jupiter saturn rings", "mars atmosphere surface", "venus mercury temperature",
+        "sun corona solar flare", "universe big bang", "telescope deep space",
+        "constellation light years", "international space station", "dwarf planet pluto"
     ],
     "human_body": [
-        "Human_anatomy", "Human_physiology", "Neuroscience", "Cardiovascular_system",
-        "Immune_system", "Human_brain", "Sensory_systems", "Human_genetics",
-        "Digestive_system", "Skeletal_system", "Sleep", "Organs_(anatomy)",
-        "Muscular_system", "Endocrine_system", "Respiratory_system"
+        "human brain neurons", "heart blood circulation", "immune system antibodies",
+        "human skeleton bones", "digestive system stomach", "nervous system reflexes",
+        "human eye vision", "ear hearing balance", "lungs oxygen respiration",
+        "muscles human body", "sleep circadian rhythm", "skin largest organ",
+        "human genetics chromosomes", "hormones endocrine", "memory hippocampus",
+        "red blood cells", "taste buds smell", "human evolution anatomy"
     ],
     "animals": [
-        "Mammals", "Birds", "Marine_biology", "Reptiles",
-        "Insects", "Animal_behavior", "Deep_sea_fish",
-        "Amphibians", "Arachnids", "Cephalopods", "Animal_migration",
-        "Predators", "Sharks", "Whales", "Primates"
+        "fastest animal speed", "deep sea creature", "whale ocean mammal",
+        "shark predator ocean", "bird migration flight", "octopus intelligence",
+        "insect colony bees", "reptile crocodile snake", "amphibian frog toxin",
+        "cheetah lion predator", "elephant memory herd", "penguin antarctica",
+        "dolphin echolocation", "bat nocturnal sonar", "spider silk web",
+        "chameleon camouflage", "jellyfish immortal", "hibernation animal survival"
     ],
     "technology_ai": [
-        "Artificial_intelligence", "Computer_science", "Robotics", "Computing_history",
-        "Telecommunications", "Space_technology", "Biotechnology", "Renewable_energy",
-        "Machine_learning", "Cryptography", "Nanotechnology", "Satellites",
-        "Semiconductors", "Lasers", "Electric_vehicles"
+        "artificial intelligence neural", "supercomputer processor", "robotics automation",
+        "history of computing", "satellite communication", "renewable solar energy",
+        "nanotechnology material", "cryptography encryption", "electric vehicle battery",
+        "biotechnology crispr", "internet fiber optic", "quantum computing",
+        "3d printing manufacturing", "autonomous vehicle sensor", "space rocket propulsion",
+        "virtual reality display", "semiconductor microchip", "machine learning algorithm"
     ],
     "nature_environment": [
-        "Ecology", "Climate", "Forests", "Meteorology",
-        "Biodiversity", "Volcanoes", "Ecosystems", "Coral_reefs",
-        "Rainforests", "Glaciers", "Atmospheric_phenomena", "Earthquakes",
-        "Weather_hazards", "Wetlands", "Oceanography"
+        "tropical rainforest canopy", "climate atmosphere carbon", "volcano magma lava",
+        "lightning thunder storm", "aurora borealis magnetic", "tsunami ocean wave",
+        "hurricane cyclone wind", "ecosystem food chain", "endangered wildlife",
+        "old growth forest", "desert adaptation survival", "polar ice cap",
+        "bioluminescent ocean", "geothermal energy earth", "river delta wetland",
+        "tornado wind speed", "ozone layer atmosphere", "permafrost tundra"
     ],
     "world_records": [
-        "World_records", "Superlatives", "Tallest_buildings_and_structures", "Longest_bridges",
-        "Largest_lakes", "Oldest_trees", "Fastest_animals", "Extreme_points_of_Earth",
-        "Largest_islands", "Deepest_lakes", "Highest_mountains", "Longest_rivers",
-        "Megaprojects", "Dams", "Tunnels", "Skyscrapers"
+        "tallest building skyscraper", "longest bridge span", "largest dam hydroelectric",
+        "deepest lake world", "oldest living tree", "largest island world",
+        "longest river length", "highest waterfall drop", "largest cave chamber",
+        "longest tunnel rail", "fastest train speed", "largest desert area",
+        "heaviest animal earth", "smallest bird mammal", "hottest temperature recorded",
+        "coldest place earth", "largest stadium structure", "deepest mine shaft"
     ],
     "general_knowledge": [
-        "World_heritage_sites", "Languages", "Architecture",
-        "Food_and_drink", "Transportation", "Mythology",
-        "Currencies", "Calendars", "Writing_systems", "Musical_instruments",
-        "Gemstones", "Bridges", "Lighthouses", "Museums"
+        "world heritage site", "ancient architecture wonder", "origin of language",
+        "precious gemstone diamond", "musical instrument acoustics", "world currency history",
+        "calendar leap year", "writing system alphabet", "lighthouse maritime",
+        "famous museum artifact", "culinary spice history", "suspension bridge engineering",
+        "olympic games record", "submarine deep ocean", "aviation first flight",
+        "clock timekeeping precision", "glass manufacturing history", "paper invention"
     ]
 }
 
@@ -215,7 +234,7 @@ def wiki_request(params):
             with urllib.request.urlopen(req, timeout=15) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception:
-            time.sleep(0.8 * (attempt + 1))
+            time.sleep(0.5 * (attempt + 1))
     return {}
 
 
@@ -224,7 +243,7 @@ def clean_sentence(raw_text):
     text = re.sub(r"\([^)]*\/[^)]*\)", "", text)
     text = re.sub(r"\s+", " ", text).strip()
 
-    if len(text) < 60 or len(text) > 195:
+    if len(text) < 55 or len(text) > 200:
         return None
     if not text[0].isupper() or text[-1] not in ".!":
         return None
@@ -274,93 +293,80 @@ def make_hook(sentence, cat_key, idx):
     return hooks[idx % len(hooks)]
 
 
-def fetch_category_chunk(category_title, gcmcontinue=None, need_subcats=False):
-    params = {
+def fetch_search_page_ids(query_str, offset=0):
+    data = wiki_request({
         "action": "query",
-        "generator": "categorymembers",
-        "gcmtitle": f"Category:{category_title}",
-        "gcmtype": "page",
-        "gcmnamespace": "0",
-        "gcmlimit": "20",
+        "list": "search",
+        "srsearch": query_str,
+        "srnamespace": "0",
+        "srlimit": "500",
+        "sroffset": str(offset)
+    })
+    hits = data.get("query", {}).get("search", [])
+    return [str(h["pageid"]) for h in hits if "pageid" in h]
+
+
+def fetch_extracts_by_ids(page_ids):
+    data = wiki_request({
+        "action": "query",
+        "pageids": "|".join(page_ids),
         "prop": "extracts",
         "exintro": "1",
         "explaintext": "1",
-        "exsentences": "4",
+        "exsentences": "6",
         "exlimit": "20"
-    }
-    if gcmcontinue:
-        params["gcmcontinue"] = gcmcontinue
-
-    data = wiki_request(params)
+    })
     pages = data.get("query", {}).get("pages", {})
-    next_token = data.get("continue", {}).get("gcmcontinue")
-    extracts = [p.get("extract", "") for p in pages.values() if p.get("extract")]
-
-    subcats = []
-    if need_subcats:
-        sub_data = wiki_request({
-            "action": "query",
-            "list": "categorymembers",
-            "cmtitle": f"Category:{category_title}",
-            "cmtype": "subcat",
-            "cmlimit": "500"
-        })
-        members = sub_data.get("query", {}).get("categorymembers", [])
-        subcats = [
-            m["title"].replace("Category:", "", 1)
-            for m in members
-            if m.get("title", "").startswith("Category:")
-        ]
-
-    return extracts, next_token, subcats
+    return [p.get("extract", "") for p in pages.values() if p.get("extract")]
 
 
-def collect_facts(cat_key, target_count, seen_hashes, max_seconds=480):
-    start_time = time.time()
-    seed_cats = list(CATEGORY_SEEDS[cat_key])
-    random.shuffle(seed_cats)
-    cat_queue = deque((c, None) for c in seed_cats)
-    visited_cats = set(seed_cats)
+def collect_facts_fast(cat_key, target_count, seen_hashes, seen_pageids):
+    queries = list(SEARCH_QUERIES[cat_key])
+    for k, q_list in SEARCH_QUERIES.items():
+        if k != cat_key:
+            queries.extend(random.sample(q_list, min(6, len(q_list))))
+    random.shuffle(queries)
+
     collected = []
+    query_idx = 0
+    offset = 0
 
     while len(collected) < target_count:
-        if time.time() - start_time > max_seconds or not cat_queue:
-            backup_pool = []
-            for k, seeds in CATEGORY_SEEDS.items():
-                if k != cat_key:
-                    backup_pool.extend(seeds)
-            random.shuffle(backup_pool)
-            added = 0
-            for b in backup_pool:
-                if b not in visited_cats:
-                    visited_cats.add(b)
-                    cat_queue.append((b, None))
-                    added += 1
-                    if added >= 30:
-                        break
-            if not cat_queue:
-                break
-            start_time = time.time()
+        search_tasks = []
+        for _ in range(12):
+            if query_idx >= len(queries):
+                query_idx = 0
+                offset += 500
+                if offset > 9500:
+                    offset = 0
+                    random.shuffle(queries)
+            search_tasks.append((queries[query_idx], offset))
+            query_idx += 1
 
-        batch = []
-        while cat_queue and len(batch) < 20:
-            batch.append(cat_queue.popleft())
+        new_ids = []
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            futs = [pool.submit(fetch_search_page_ids, q, off) for q, off in search_tasks]
+            for fut in as_completed(futs):
+                for pid in fut.result():
+                    if pid not in seen_pageids:
+                        seen_pageids.add(pid)
+                        new_ids.append(pid)
 
-        with ThreadPoolExecutor(max_workers=20) as pool:
-            future_map = {
-                pool.submit(
-                    fetch_category_chunk,
-                    cat_name,
-                    token,
-                    (token is None and len(visited_cats) < 15000)
-                ): (cat_name, token)
-                for cat_name, token in batch
-            }
-            for fut in as_completed(future_map):
-                cat_name, token = future_map[fut]
-                extracts, next_token, subcats = fut.result()
+        if not new_ids:
+            offset += 500
+            if offset > 9500:
+                offset = 0
+            continue
 
-                for ext in extracts:
+        random.shuffle(new_ids)
+        id_chunks = [new_ids[i:i + 20] for i in range(0, len(new_ids), 20)]
+
+        with ThreadPoolExecutor(max_workers=25) as pool:
+            futs = [pool.submit(fetch_extracts_by_ids, chunk) for chunk in id_chunks]
+            for fut in as_completed(futs):
+                if len(collected) >= target_count:
+                    continue
+                for ext in fut.result():
                     for sent in split_into_clean_sentences(ext):
                         h = hashlib.md5(sent.lower().encode("utf-8")).hexdigest()
                         if h not in seen_hashes:
@@ -370,14 +376,6 @@ def collect_facts(cat_key, target_count, seen_hashes, max_seconds=480):
                                 break
                     if len(collected) >= target_count:
                         break
-
-                if len(collected) < target_count:
-                    if next_token:
-                        cat_queue.append((cat_name, next_token))
-                    for sub in subcats:
-                        if sub not in visited_cats:
-                            visited_cats.add(sub)
-                            cat_queue.append((sub, None))
 
         print(f"[{cat_key}] {len(collected)} / {target_count} curiosity facts ready...")
 
@@ -501,6 +499,7 @@ def main():
     base_count, remainder = divmod(1000000, num_files)
 
     seen_hashes = set()
+    seen_pageids = set()
     total_replaced = 0
 
     for idx, fpath in enumerate(json_files):
@@ -514,7 +513,7 @@ def main():
         )
 
         print(f"Updating {fpath} ({idx + 1}/{num_files}) -> category={cat_key}, target={target}")
-        clean_sentences = collect_facts(cat_key, target, seen_hashes, max_seconds=480)
+        clean_sentences = collect_facts_fast(cat_key, target, seen_hashes, seen_pageids)
         format_and_save(fpath, clean_sentences, schema, cat_key)
         total_replaced += len(clean_sentences)
         print(f"Saved {len(clean_sentences)} curiosity facts into {fpath}")
