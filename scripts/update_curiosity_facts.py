@@ -1,8 +1,8 @@
 import os
 import re
-import math
 import json
 import time
+import random
 import hashlib
 import argparse
 from collections import deque
@@ -10,59 +10,69 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
 import urllib.parse
 
-USER_AGENT = "NewGlobalFactsEraBot/5.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
+USER_AGENT = "NewGlobalFactsEraBot/6.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
 API_URL = "https://en.wikipedia.org/w/api.php"
 
 CATEGORY_SEEDS = {
     "science": [
         "Physics", "Chemistry", "Biology", "Scientific_phenomena",
         "Materials_science", "Genetics", "Quantum_mechanics",
-        "Thermodynamics", "Optics", "Acoustics", "Chemical_elements", "Electricity"
+        "Thermodynamics", "Optics", "Acoustics", "Chemical_elements",
+        "Electricity", "Magnetism", "Nuclear_physics", "Fluid_dynamics"
     ],
     "history": [
         "Ancient_history", "Medieval_history", "Archaeological_discoveries",
         "Inventions", "Historical_events", "Civilizations",
-        "Ancient_Egypt", "Roman_Empire", "Industrial_Revolution", "Ancient_Greece"
+        "Ancient_Egypt", "Roman_Empire", "Industrial_Revolution",
+        "Ancient_Greece", "Byzantine_Empire", "Maritime_history", "History_of_science"
     ],
     "geography": [
         "Landforms", "Rivers", "Mountains", "Islands",
         "Deserts", "Oceans", "Natural_wonders",
-        "Waterfalls", "Caves", "Lakes", "Peninsulas", "Canyons"
+        "Waterfalls", "Caves", "Lakes", "Peninsulas",
+        "Canyons", "Volcanic_landforms", "Islands_of_the_Pacific_Ocean"
     ],
     "space_astronomy": [
         "Astronomy", "Solar_System", "Exoplanets", "Galaxies",
         "Stars", "Black_holes", "Nebulae", "Moons",
-        "Comets", "Cosmology", "Planets", "Asteroids"
+        "Comets", "Cosmology", "Planets", "Asteroids",
+        "Space_exploration", "Supernovae", "Constellations"
     ],
     "human_body": [
         "Human_anatomy", "Human_physiology", "Neuroscience", "Cardiovascular_system",
         "Immune_system", "Human_brain", "Sensory_systems", "Human_genetics",
-        "Digestive_system", "Skeletal_system", "Sleep", "Organs_(anatomy)"
+        "Digestive_system", "Skeletal_system", "Sleep", "Organs_(anatomy)",
+        "Muscular_system", "Endocrine_system", "Respiratory_system"
     ],
     "animals": [
         "Mammals", "Birds", "Marine_biology", "Reptiles",
         "Insects", "Animal_behavior", "Deep_sea_fish",
-        "Amphibians", "Arachnids", "Cephalopods", "Animal_migration", "Predators"
+        "Amphibians", "Arachnids", "Cephalopods", "Animal_migration",
+        "Predators", "Sharks", "Whales", "Primates"
     ],
     "technology_ai": [
         "Artificial_intelligence", "Computer_science", "Robotics", "Computing_history",
         "Telecommunications", "Space_technology", "Biotechnology", "Renewable_energy",
-        "Machine_learning", "Cryptography", "Nanotechnology", "Satellites"
+        "Machine_learning", "Cryptography", "Nanotechnology", "Satellites",
+        "Semiconductors", "Lasers", "Electric_vehicles"
     ],
     "nature_environment": [
         "Ecology", "Climate", "Forests", "Meteorology",
         "Biodiversity", "Volcanoes", "Ecosystems", "Coral_reefs",
-        "Rainforests", "Glaciers", "Atmospheric_phenomena", "Earthquakes"
+        "Rainforests", "Glaciers", "Atmospheric_phenomena", "Earthquakes",
+        "Weather_hazards", "Wetlands", "Oceanography"
     ],
     "world_records": [
         "World_records", "Superlatives", "Tallest_buildings_and_structures", "Longest_bridges",
         "Largest_lakes", "Oldest_trees", "Fastest_animals", "Extreme_points_of_Earth",
-        "Largest_islands", "Deepest_lakes", "Highest_mountains", "Longest_rivers"
+        "Largest_islands", "Deepest_lakes", "Highest_mountains", "Longest_rivers",
+        "Megaprojects", "Dams", "Tunnels", "Skyscrapers"
     ],
     "general_knowledge": [
         "World_heritage_sites", "Languages", "Architecture",
         "Food_and_drink", "Transportation", "Mythology",
-        "Currencies", "Calendars", "Writing_systems", "Musical_instruments"
+        "Currencies", "Calendars", "Writing_systems", "Musical_instruments",
+        "Gemstones", "Bridges", "Lighthouses", "Museums"
     ]
 }
 
@@ -120,12 +130,10 @@ CATEGORY_HOOKS = {
 }
 
 REJECT_PHRASES = (
-    # Administrative places
     "is a village in", "is a commune in", "is a municipality in",
     "is a census-designated place", "is a town in", "is an unincorporated community",
     "is a district in", "is a parish in", "is a ward of", "is a suburb of",
     "is a populated place", "is a locality in", "is a settlement in", "coordinates",
-    # Biographies & professions
     "professor", "mathematician", "engineer", "scientist", "physicist",
     "chemist", "biologist", "historian", "philosopher", "researcher",
     "astronomer", "geologist", "botanist", "zoologist", "psychologist",
@@ -143,12 +151,10 @@ REJECT_PHRASES = (
     "is a russian", "is an american", "is a british", "is a german",
     "is a french", "is an indian", "is a chinese", "is a japanese",
     "was a russian", "was an american", "was a british", "was a german",
-    # Dry taxonomy & Latin species entries
     "also known as the", "is a species of", "is an extinct species",
     "is a genus of", "is a family of", "in the family", "subfamily",
     "endemic to", "native to", "described in 1", "described in 2",
     "binomial name", "type species", "taxonomic",
-    # List intros & meta Wikipedia text
     "listed below", "shown below", "table below", "following list",
     "in order of", "sorted by", "ranked by", "consists of the following",
     "may refer to", "disambiguation", "list of", "this article",
@@ -204,12 +210,12 @@ def wiki_request(params):
     params["format"] = "json"
     query = urllib.parse.urlencode(params)
     req = urllib.request.Request(f"{API_URL}?{query}", headers={"User-Agent": USER_AGENT})
-    for attempt in range(4):
+    for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=15) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception:
-            time.sleep(1.2 * (attempt + 1))
+            time.sleep(0.8 * (attempt + 1))
     return {}
 
 
@@ -268,14 +274,14 @@ def make_hook(sentence, cat_key, idx):
     return hooks[idx % len(hooks)]
 
 
-def fetch_batch_extracts(category_title, gcmcontinue=None):
+def fetch_category_chunk(category_title, gcmcontinue=None, need_subcats=False):
     params = {
         "action": "query",
         "generator": "categorymembers",
         "gcmtitle": f"Category:{category_title}",
         "gcmtype": "page",
         "gcmnamespace": "0",
-        "gcmlimit": "50",
+        "gcmlimit": "20",
         "prop": "extracts",
         "exintro": "1",
         "explaintext": "1",
@@ -289,45 +295,70 @@ def fetch_batch_extracts(category_title, gcmcontinue=None):
     pages = data.get("query", {}).get("pages", {})
     next_token = data.get("continue", {}).get("gcmcontinue")
     extracts = [p.get("extract", "") for p in pages.values() if p.get("extract")]
-    return extracts, next_token
+
+    subcats = []
+    if need_subcats:
+        sub_data = wiki_request({
+            "action": "query",
+            "list": "categorymembers",
+            "cmtitle": f"Category:{category_title}",
+            "cmtype": "subcat",
+            "cmlimit": "500"
+        })
+        members = sub_data.get("query", {}).get("categorymembers", [])
+        subcats = [
+            m["title"].replace("Category:", "", 1)
+            for m in members
+            if m.get("title", "").startswith("Category:")
+        ]
+
+    return extracts, next_token, subcats
 
 
-def fetch_subcategories(category_title):
-    params = {
-        "action": "query",
-        "list": "categorymembers",
-        "cmtitle": f"Category:{category_title}",
-        "cmtype": "subcat",
-        "cmlimit": "50"
-    }
-    data = wiki_request(params)
-    members = data.get("query", {}).get("categorymembers", [])
-    return [
-        m["title"].replace("Category:", "", 1)
-        for m in members
-        if m.get("title", "").startswith("Category:")
-    ]
-
-
-def collect_facts(cat_key, target_count, seen_hashes):
-    seed_cats = CATEGORY_SEEDS[cat_key]
+def collect_facts(cat_key, target_count, seen_hashes, max_seconds=480):
+    start_time = time.time()
+    seed_cats = list(CATEGORY_SEEDS[cat_key])
+    random.shuffle(seed_cats)
     cat_queue = deque((c, None) for c in seed_cats)
     visited_cats = set(seed_cats)
     collected = []
 
-    while cat_queue and len(collected) < target_count:
+    while len(collected) < target_count:
+        if time.time() - start_time > max_seconds or not cat_queue:
+            backup_pool = []
+            for k, seeds in CATEGORY_SEEDS.items():
+                if k != cat_key:
+                    backup_pool.extend(seeds)
+            random.shuffle(backup_pool)
+            added = 0
+            for b in backup_pool:
+                if b not in visited_cats:
+                    visited_cats.add(b)
+                    cat_queue.append((b, None))
+                    added += 1
+                    if added >= 30:
+                        break
+            if not cat_queue:
+                break
+            start_time = time.time()
+
         batch = []
-        while cat_queue and len(batch) < 12:
+        while cat_queue and len(batch) < 20:
             batch.append(cat_queue.popleft())
 
-        with ThreadPoolExecutor(max_workers=12) as pool:
+        with ThreadPoolExecutor(max_workers=20) as pool:
             future_map = {
-                pool.submit(fetch_batch_extracts, cat_name, token): (cat_name, token)
+                pool.submit(
+                    fetch_category_chunk,
+                    cat_name,
+                    token,
+                    (token is None and len(visited_cats) < 15000)
+                ): (cat_name, token)
                 for cat_name, token in batch
             }
             for fut in as_completed(future_map):
                 cat_name, token = future_map[fut]
-                extracts, next_token = fut.result()
+                extracts, next_token, subcats = fut.result()
 
                 for ext in extracts:
                     for sent in split_into_clean_sentences(ext):
@@ -343,11 +374,10 @@ def collect_facts(cat_key, target_count, seen_hashes):
                 if len(collected) < target_count:
                     if next_token:
                         cat_queue.append((cat_name, next_token))
-                    if token is None and len(visited_cats) < 12000:
-                        for sub in fetch_subcategories(cat_name):
-                            if sub not in visited_cats:
-                                visited_cats.add(sub)
-                                cat_queue.append((sub, None))
+                    for sub in subcats:
+                        if sub not in visited_cats:
+                            visited_cats.add(sub)
+                            cat_queue.append((sub, None))
 
         print(f"[{cat_key}] {len(collected)} / {target_count} curiosity facts ready...")
 
@@ -467,22 +497,24 @@ def main():
     if not json_files:
         raise RuntimeError(f"No JSON files found inside {args.raw_dir}/")
 
-    per_file_target = (
-        args.override_count
-        if args.override_count > 0
-        else math.ceil(1000000 / len(json_files))
-    )
+    num_files = len(json_files)
+    base_count, remainder = divmod(1000000, num_files)
 
     seen_hashes = set()
     total_replaced = 0
 
-    for fpath in json_files:
+    for idx, fpath in enumerate(json_files):
         fname = os.path.basename(fpath)
         schema = inspect_existing_json(fpath)
         cat_key = detect_category_key(fname)
+        target = (
+            args.override_count
+            if args.override_count > 0
+            else (base_count + (1 if idx < remainder else 0))
+        )
 
-        print(f"Updating {fpath} -> category={cat_key}, target={per_file_target}")
-        clean_sentences = collect_facts(cat_key, per_file_target, seen_hashes)
+        print(f"Updating {fpath} ({idx + 1}/{num_files}) -> category={cat_key}, target={target}")
+        clean_sentences = collect_facts(cat_key, target, seen_hashes, max_seconds=480)
         format_and_save(fpath, clean_sentences, schema, cat_key)
         total_replaced += len(clean_sentences)
         print(f"Saved {len(clean_sentences)} curiosity facts into {fpath}")
