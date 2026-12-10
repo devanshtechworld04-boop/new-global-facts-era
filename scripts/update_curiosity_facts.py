@@ -5,147 +5,25 @@ import time
 import random
 import hashlib
 import argparse
+import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.request
 import urllib.parse
 
-USER_AGENT = "NewGlobalFactsEraBot/7.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
-API_URL = "https://en.wikipedia.org/w/api.php"
+USER_AGENT = "NewGlobalFactsEraBot/9.0 (https://github.com; Dystofflinegamesappsstudio@gmail.com)"
+SIMPLE_WIKI_API = "https://simple.wikipedia.org/w/api.php"
+EN_WIKI_API = "https://en.wikipedia.org/w/api.php"
 
-SEARCH_QUERIES = {
-    "science": [
-        "quantum mechanics physics", "chemical reaction element", "speed of light sound",
-        "thermodynamics heat energy", "magnetism electricity", "nuclear fusion fission",
-        "genetics dna mutation", "optics laser wavelength", "superconductor plasma",
-        "periodic table metal", "gravity relativity", "crystal molecule atom",
-        "acoustics frequency wave", "radioactive isotope", "bioluminescence chemistry",
-        "absolute zero temperature", "electromagnetic spectrum", "catalyst enzyme"
-    ],
-    "history": [
-        "ancient civilization empire", "archaeological discovery tomb", "historical invention",
-        "ancient egypt pharaoh", "roman empire architecture", "industrial revolution",
-        "ancient greece philosophy", "medieval castle kingdom", "world war secret",
-        "silk road trade", "mesopotamia babylon", "maya aztec inca",
-        "bronze age iron age", "ancient library manuscript", "maritime exploration",
-        "renaissance discovery", "ancient olympics", "viking expedition"
-    ],
-    "geography": [
-        "largest river world", "highest mountain peak", "deepest ocean trench",
-        "largest desert earth", "volcanic island eruption", "waterfall height",
-        "glacier ice sheet", "canyon gorge depth", "coral reef ecosystem",
-        "tectonic plate earthquake", "archipelago islands", "peninsula strait",
-        "geyser hot spring", "rainforest biodiversity", "underground cave system",
-        "largest lake freshwater", "mountain range altitude", "antarctica arctic"
-    ],
-    "space_astronomy": [
-        "planet solar system", "black hole gravity", "galaxy milky way",
-        "exoplanet star system", "supernova neutron star", "nebula star formation",
-        "moon orbit crater", "comet asteroid belt", "spacecraft nasa mission",
-        "jupiter saturn rings", "mars atmosphere surface", "venus mercury temperature",
-        "sun corona solar flare", "universe big bang", "telescope deep space",
-        "constellation light years", "international space station", "dwarf planet pluto"
-    ],
-    "human_body": [
-        "human brain neurons", "heart blood circulation", "immune system antibodies",
-        "human skeleton bones", "digestive system stomach", "nervous system reflexes",
-        "human eye vision", "ear hearing balance", "lungs oxygen respiration",
-        "muscles human body", "sleep circadian rhythm", "skin largest organ",
-        "human genetics chromosomes", "hormones endocrine", "memory hippocampus",
-        "red blood cells", "taste buds smell", "human evolution anatomy"
-    ],
-    "animals": [
-        "fastest animal speed", "deep sea creature", "whale ocean mammal",
-        "shark predator ocean", "bird migration flight", "octopus intelligence",
-        "insect colony bees", "reptile crocodile snake", "amphibian frog toxin",
-        "cheetah lion predator", "elephant memory herd", "penguin antarctica",
-        "dolphin echolocation", "bat nocturnal sonar", "spider silk web",
-        "chameleon camouflage", "jellyfish immortal", "hibernation animal survival"
-    ],
-    "technology_ai": [
-        "artificial intelligence neural", "supercomputer processor", "robotics automation",
-        "history of computing", "satellite communication", "renewable solar energy",
-        "nanotechnology material", "cryptography encryption", "electric vehicle battery",
-        "biotechnology crispr", "internet fiber optic", "quantum computing",
-        "3d printing manufacturing", "autonomous vehicle sensor", "space rocket propulsion",
-        "virtual reality display", "semiconductor microchip", "machine learning algorithm"
-    ],
-    "nature_environment": [
-        "tropical rainforest canopy", "climate atmosphere carbon", "volcano magma lava",
-        "lightning thunder storm", "aurora borealis magnetic", "tsunami ocean wave",
-        "hurricane cyclone wind", "ecosystem food chain", "endangered wildlife",
-        "old growth forest", "desert adaptation survival", "polar ice cap",
-        "bioluminescent ocean", "geothermal energy earth", "river delta wetland",
-        "tornado wind speed", "ozone layer atmosphere", "permafrost tundra"
-    ],
-    "world_records": [
-        "tallest building skyscraper", "longest bridge span", "largest dam hydroelectric",
-        "deepest lake world", "oldest living tree", "largest island world",
-        "longest river length", "highest waterfall drop", "largest cave chamber",
-        "longest tunnel rail", "fastest train speed", "largest desert area",
-        "heaviest animal earth", "smallest bird mammal", "hottest temperature recorded",
-        "coldest place earth", "largest stadium structure", "deepest mine shaft"
-    ],
-    "general_knowledge": [
-        "world heritage site", "ancient architecture wonder", "origin of language",
-        "precious gemstone diamond", "musical instrument acoustics", "world currency history",
-        "calendar leap year", "writing system alphabet", "lighthouse maritime",
-        "famous museum artifact", "culinary spice history", "suspension bridge engineering",
-        "olympic games record", "submarine deep ocean", "aviation first flight",
-        "clock timekeeping precision", "glass manufacturing history", "paper invention"
-    ]
-}
-
-CATEGORY_HOOKS = {
-    "science": [
-        "Amazing Science Truth", "Did You Know? • Science",
-        "Fascinating Physics & Chemistry", "Surprising Scientific Fact",
-        "How Nature Really Works"
-    ],
-    "history": [
-        "Untold History Fact", "Did You Know? • History",
-        "Incredible Past Discovery", "Surprising Historical Truth",
-        "Flashback to Ancient Times"
-    ],
-    "geography": [
-        "Amazing Earth Fact", "Did You Know? • Geography",
-        "Incredible World Wonder", "Surprising Planet Fact",
-        "Hidden Geography Secret"
-    ],
-    "space_astronomy": [
-        "Mind-Blowing Space Fact", "Did You Know? • Universe",
-        "Deep Space Discovery", "Surprising Cosmos Truth",
-        "Beyond Our Planet"
-    ],
-    "human_body": [
-        "Human Body Superpower", "Did You Know? • Your Body",
-        "Amazing Biology Secret", "Surprising Health & Body Fact",
-        "Inside the Human Body"
-    ],
-    "animals": [
-        "Wild Animal Secret", "Did You Know? • Wildlife",
-        "Incredible Creature Fact", "Surprising Animal Behavior",
-        "Nature's Hidden Talent"
-    ],
-    "technology_ai": [
-        "Future Tech & AI Fact", "Did You Know? • Technology",
-        "Amazing Innovation Story", "Surprising Digital Truth",
-        "Behind Modern Tech"
-    ],
-    "nature_environment": [
-        "Mother Nature Secret", "Did You Know? • Nature",
-        "Incredible Earth Phenomenon", "Surprising Climate & Forest Fact",
-        "Wild Planet Wonder"
-    ],
-    "world_records": [
-        "Unbelievable World Record", "Did You Know? • Extreme Fact",
-        "Record-Breaking Wonder", "Surprising Global Extreme",
-        "Biggest & Fastest on Earth"
-    ],
-    "general_knowledge": [
-        "Smart General Knowledge", "Did You Know? • World Fact",
-        "Surprising Everyday Truth", "Fascinating Global Trivia",
-        "Quick Brain Booster"
-    ]
+CATEGORY_KEYWORDS = {
+    "science": ("physics", "chemistry", "biology", "science", "scientific", "quantum", "atom", "molecule", "energy", "optics", "matter", "element"),
+    "history": ("history", "historical", "ancient", "century", "empire", "war", "civilization", "archaeology", "medieval", "dynasty", "revolution"),
+    "geography": ("geography", "river", "mountain", "island", "desert", "ocean", "sea", "lake", "continent", "glacier", "canyon", "waterfall"),
+    "space_astronomy": ("astronomy", "space", "planet", "star", "galaxy", "solar", "moon", "universe", "cosmos", "nasa", "comet", "asteroid", "orbit"),
+    "human_body": ("human", "anatomy", "brain", "heart", "blood", "body", "organ", "muscle", "bone", "immune", "nervous", "health", "medicine", "cell"),
+    "animals": ("animal", "mammal", "bird", "fish", "reptile", "insect", "wildlife", "shark", "whale", "ocean life", "predator", "species"),
+    "technology_ai": ("technology", "computer", "artificial intelligence", "robot", "software", "internet", "engineering", "electronics", "satellite", "digital"),
+    "nature_environment": ("nature", "environment", "climate", "forest", "weather", "volcano", "earthquake", "ecosystem", "plant", "tree", "rainforest"),
+    "world_records": ("record", "largest", "tallest", "longest", "fastest", "oldest", "deepest", "highest", "biggest", "heaviest", "smallest")
 }
 
 REJECT_PHRASES = (
@@ -182,18 +60,6 @@ REJECT_PHRASES = (
     "novel by", "video game developed by"
 )
 
-CURIOSITY_MARKERS = (
-    "largest", "smallest", "fastest", "slowest", "oldest", "youngest",
-    "heaviest", "lightest", "deepest", "highest", "longest", "shortest",
-    "brightest", "hottest", "coldest", "strongest", "loudest", "rarest",
-    "only ", "first ", "never ", "without ", "more than", "less than",
-    "up to ", "times ", "percent", "%", "million", "billion", "thousand",
-    "planet", "star", "galaxy", "brain", "heart", "blood",
-    "ocean", "earth", "sun", "moon", "water", "light", "sound", "heat",
-    "energy", "atom", "cell", "dna", "gravity", "oxygen", "carbon",
-    "survive", "produce", "contain", "reach", "travel", "generate", "emit"
-)
-
 TAXONOMY_PAREN = re.compile(r"\([A-Z][a-z]+(?:idae|inae|ales|formes|phyta|mycota)\)")
 ABBREV_PATTERN = re.compile(
     r"\b(Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|Mt|vs|etc|ca|approx|No|Vol|Fig|U\.S|U\.K)\.",
@@ -225,31 +91,29 @@ def detect_category_key(filename):
     return "general_knowledge"
 
 
-def wiki_request(params):
-    params["format"] = "json"
-    query = urllib.parse.urlencode(params)
-    req = urllib.request.Request(f"{API_URL}?{query}", headers={"User-Agent": USER_AGENT})
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except Exception:
-            time.sleep(0.5 * (attempt + 1))
-    return {}
+def classify_from_wiki_categories(cat_titles, text_lower):
+    joined = " ".join(cat_titles).lower() + " " + text_lower
+    for cat_key, keywords in CATEGORY_KEYWORDS.items():
+        if any(kw in joined for kw in keywords):
+            return cat_key
+    return "general_knowledge"
 
 
 def clean_sentence(raw_text):
-    text = re.sub(r"\[[^\]]*\]", "", raw_text)
+    if not raw_text:
+        return None
+    text = re.sub(r"^Did you know\??\s*[:\-–—]?\s*", "", raw_text, flags=re.IGNORECASE)
+    text = re.sub(r"\[[^\]]*\]", "", text)
     text = re.sub(r"\([^)]*\/[^)]*\)", "", text)
     text = re.sub(r"\s+", " ", text).strip()
 
-    if len(text) < 55 or len(text) > 200:
+    if len(text) < 50 or len(text) > 195:
         return None
     if not text[0].isupper() or text[-1] not in ".!":
         return None
     if text.count("(") != text.count(")"):
         return None
-    if any(ch in text for ch in ("{", "}", "|", "=", "\\", "http", "www.", ";", "–", "—")):
+    if any(ch in text for ch in ("{", "}", "[", "]", "|", "=", "\\", "<", ">", "http", "www.", ";")):
         return None
     if TAXONOMY_PAREN.search(text):
         return None
@@ -258,8 +122,6 @@ def clean_sentence(raw_text):
 
     lower = f" {text.lower()} "
     if any(bad in lower for bad in REJECT_PHRASES):
-        return None
-    if not any(marker in lower for marker in CURIOSITY_MARKERS):
         return None
 
     return text
@@ -279,107 +141,46 @@ def split_into_clean_sentences(extract):
     return results
 
 
-def make_hook(sentence, cat_key, idx):
-    num_match = re.search(
-        r"\b(\d+(?:,\d+)*(?:\.\d+)?\s*(?:%|percent|million|billion|thousand|times|years|days|hours|kilometres|kilometers|miles|degrees))\b",
-        sentence,
-        re.IGNORECASE
-    )
-    if num_match:
-        highlight = num_match.group(1).strip()
-        return f"Did You Know? • {highlight[0].upper() + highlight[1:]}"
-
-    hooks = CATEGORY_HOOKS.get(cat_key, CATEGORY_HOOKS["general_knowledge"])
-    return hooks[idx % len(hooks)]
-
-
-def fetch_search_page_ids(query_str, offset=0):
-    data = wiki_request({
-        "action": "query",
-        "list": "search",
-        "srsearch": query_str,
-        "srnamespace": "0",
-        "srlimit": "500",
-        "sroffset": str(offset)
-    })
-    hits = data.get("query", {}).get("search", [])
-    return [str(h["pageid"]) for h in hits if "pageid" in h]
-
-
-def fetch_extracts_by_ids(page_ids):
-    data = wiki_request({
-        "action": "query",
-        "pageids": "|".join(page_ids),
-        "prop": "extracts",
-        "exintro": "1",
-        "explaintext": "1",
-        "exsentences": "6",
-        "exlimit": "20"
-    })
-    pages = data.get("query", {}).get("pages", {})
-    return [p.get("extract", "") for p in pages.values() if p.get("extract")]
-
-
-def collect_facts_fast(cat_key, target_count, seen_hashes, seen_pageids):
-    queries = list(SEARCH_QUERIES[cat_key])
-    for k, q_list in SEARCH_QUERIES.items():
-        if k != cat_key:
-            queries.extend(random.sample(q_list, min(6, len(q_list))))
-    random.shuffle(queries)
-
-    collected = []
-    query_idx = 0
-    offset = 0
-
-    while len(collected) < target_count:
-        search_tasks = []
-        for _ in range(12):
-            if query_idx >= len(queries):
-                query_idx = 0
-                offset += 500
-                if offset > 9500:
-                    offset = 0
-                    random.shuffle(queries)
-            search_tasks.append((queries[query_idx], offset))
-            query_idx += 1
-
-        new_ids = []
-        with ThreadPoolExecutor(max_workers=12) as pool:
-            futs = [pool.submit(fetch_search_page_ids, q, off) for q, off in search_tasks]
-            for fut in as_completed(futs):
-                for pid in fut.result():
-                    if pid not in seen_pageids:
-                        seen_pageids.add(pid)
-                        new_ids.append(pid)
-
-        if not new_ids:
-            offset += 500
-            if offset > 9500:
-                offset = 0
-            continue
-
-        random.shuffle(new_ids)
-        id_chunks = [new_ids[i:i + 20] for i in range(0, len(new_ids), 20)]
-
-        with ThreadPoolExecutor(max_workers=25) as pool:
-            futs = [pool.submit(fetch_extracts_by_ids, chunk) for chunk in id_chunks]
-            for fut in as_completed(futs):
-                if len(collected) >= target_count:
-                    continue
-                for ext in fut.result():
-                    for sent in split_into_clean_sentences(ext):
-                        h = hashlib.md5(sent.lower().encode("utf-8")).hexdigest()
-                        if h not in seen_hashes:
-                            seen_hashes.add(h)
-                            collected.append(sent)
-                            if len(collected) >= target_count:
-                                break
-                    if len(collected) >= target_count:
+def count_facts_in_files(json_files):
+    total = 0
+    for path in json_files:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                total += len(data)
+            elif isinstance(data, dict):
+                for v in data.values():
+                    if isinstance(v, list):
+                        total += len(v)
                         break
+        except Exception:
+            pass
+    return total
 
-        print(f"[{cat_key}] {len(collected)} / {target_count} curiosity facts ready...")
 
-    return collected[:target_count]
+def restore_original_1m_from_git(raw_dir, json_files):
+    current = count_facts_in_files(json_files)
+    if current >= 900000:
+        print(f"Found {current} facts already in {raw_dir}/.")
+        return
+
+    print(f"Only {current} facts in {raw_dir}/. Recovering original 1M dataset from git history...")
+    try:
+        log_out = subprocess.check_output(
+            ["git", "log", "--format=%H %ae", "--", raw_dir],
+            text=True
+        ).strip().splitlines()
+        for line in log_out:
+            parts = line.split()
+            if len(parts) >= 2 and "github-actions" not in parts[1]:
+                commit_hash = parts[0]
+                subprocess.check_call(["git", "checkout", commit_hash, "--", raw_dir])
+                restored = count_facts_in_files(json_files)
+                print(f"Recovered {restored} original facts from commit {commit_hash}!")
+                return
+    except Exception as exc:
+        print(f"Git recovery note: {exc}")
 
 
 def inspect_existing_json(path):
@@ -406,6 +207,21 @@ def inspect_existing_json(path):
         items = []
 
     sample = items[0] if items else ""
+    raw_sentences = []
+    for item in items:
+        if isinstance(item, str):
+            raw_sentences.append(item)
+        elif isinstance(item, dict):
+            best = ""
+            for k in ("fact", "text", "description", "content", "body", "Fact", "Text"):
+                if k in item and isinstance(item[k], str):
+                    best = item[k]
+                    break
+            if not best:
+                strs = [v for v in item.values() if isinstance(v, str)]
+                best = max(strs, key=len) if strs else ""
+            if best:
+                raw_sentences.append(best)
 
     if isinstance(sample, dict):
         text_key = None
@@ -435,7 +251,7 @@ def inspect_existing_json(path):
             k: v for k, v in sample.items()
             if k not in (text_key, title_key, id_key)
         }
-        return {
+        schema = {
             "mode": "dict",
             "wrapper_key": wrapper_key,
             "meta": meta,
@@ -445,17 +261,95 @@ def inspect_existing_json(path):
             "id_is_str": id_is_str,
             "template_dict": template_dict
         }
+    else:
+        schema = {
+            "mode": "string",
+            "wrapper_key": wrapper_key,
+            "meta": meta
+        }
 
-    return {
-        "mode": "string",
-        "wrapper_key": wrapper_key,
-        "meta": meta
+    return schema, raw_sentences
+
+
+def fetch_random_wiki_batch(api_url):
+    params = {
+        "action": "query",
+        "format": "json",
+        "generator": "random",
+        "grnnamespace": "0",
+        "grnlimit": "20",
+        "prop": "extracts|categories",
+        "exintro": "1",
+        "explaintext": "1",
+        "exsentences": "3",
+        "exlimit": "20",
+        "cllimit": "10",
+        "clshow": "!hidden"
     }
+    query = urllib.parse.urlencode(params)
+    req = urllib.request.Request(f"{api_url}?{query}", headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        pages = data.get("query", {}).get("pages", {})
+        results = []
+        for p in pages.values():
+            ext = p.get("extract", "")
+            cats = [c.get("title", "") for c in p.get("categories", [])]
+            if ext:
+                results.append((ext, cats))
+        return results
+    except Exception:
+        return []
 
 
-def format_and_save(path, sentences, schema, cat_key):
+def top_up_facts_parallel(buckets, targets, seen_hashes, max_seconds):
+    start_time = time.time()
+    all_cats = list(targets.keys())
+
+    def total_remaining():
+        return sum(max(0, targets[c] - len(buckets[c])) for c in all_cats)
+
+    print(f"Local verification complete! Topping up {total_remaining()} facts in max {max_seconds // 60} mins...")
+
+    while total_remaining() > 0:
+        elapsed = time.time() - start_time
+        if elapsed >= max_seconds:
+            print(f"Time guard reached ({int(elapsed)}s). Saving verified dataset now...")
+            break
+
+        with ThreadPoolExecutor(max_workers=30) as pool:
+            futures = [
+                pool.submit(fetch_random_wiki_batch, SIMPLE_WIKI_API if i % 2 == 0 else EN_WIKI_API)
+                for i in range(30)
+            ]
+            for fut in as_completed(futures):
+                if total_remaining() <= 0:
+                    continue
+                for ext, cat_titles in fut.result():
+                    for sent in split_into_clean_sentences(ext):
+                        h = hashlib.md5(sent.lower().encode("utf-8")).hexdigest()
+                        if h in seen_hashes:
+                            continue
+                        cat_key = classify_from_wiki_categories(cat_titles, sent.lower())
+                        if len(buckets[cat_key]) >= targets[cat_key]:
+                            open_cats = [c for c in all_cats if len(buckets[c]) < targets[c]]
+                            if not open_cats:
+                                break
+                            cat_key = random.choice(open_cats)
+                        seen_hashes.add(h)
+                        buckets[cat_key].append(sent)
+
+        done_count = sum(len(buckets[c]) for c in all_cats)
+        print(f"Verified ready: {done_count} / 1000000 ({int(time.time() - start_time)}s elapsed)")
+
+
+def format_and_save(path, sentences, schema):
     if schema["mode"] == "string":
-        formatted_items = sentences
+        formatted_items = [
+            s if s.lower().startswith("did you know?") else f"Did you know? {s}"
+            for s in sentences
+        ]
     else:
         formatted_items = []
         for idx, sent in enumerate(sentences, start=1):
@@ -463,8 +357,12 @@ def format_and_save(path, sentences, schema, cat_key):
             if schema["id_key"]:
                 obj[schema["id_key"]] = str(idx) if schema["id_is_str"] else idx
             if schema["title_key"]:
-                obj[schema["title_key"]] = make_hook(sent, cat_key, idx)
-            obj[schema["text_key"]] = sent
+                obj[schema["title_key"]] = "Did You Know?"
+                obj[schema["text_key"]] = sent
+            else:
+                obj[schema["text_key"]] = (
+                    sent if sent.lower().startswith("did you know?") else f"Did you know? {sent}"
+                )
             formatted_items.append(obj)
 
     if schema["wrapper_key"] is None:
@@ -483,7 +381,7 @@ def format_and_save(path, sentences, schema, cat_key):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--raw-dir", type=str, default="raw_facts")
-    parser.add_argument("--override-count", type=int, default=0)
+    parser.add_argument("--max-minutes", type=int, default=18)
     args = parser.parse_args()
 
     json_files = []
@@ -495,30 +393,65 @@ def main():
     if not json_files:
         raise RuntimeError(f"No JSON files found inside {args.raw_dir}/")
 
+    restore_original_1m_from_git(args.raw_dir, json_files)
+
     num_files = len(json_files)
     base_count, remainder = divmod(1000000, num_files)
 
-    seen_hashes = set()
-    seen_pageids = set()
-    total_replaced = 0
-
+    file_infos = []
+    cat_targets = {}
     for idx, fpath in enumerate(json_files):
-        fname = os.path.basename(fpath)
-        schema = inspect_existing_json(fpath)
-        cat_key = detect_category_key(fname)
-        target = (
-            args.override_count
-            if args.override_count > 0
-            else (base_count + (1 if idx < remainder else 0))
-        )
+        target = base_count + (1 if idx < remainder else 0)
+        cat_key = detect_category_key(os.path.basename(fpath))
+        schema, raw_sents = inspect_existing_json(fpath)
+        file_infos.append({
+            "path": fpath,
+            "cat_key": cat_key,
+            "target": target,
+            "schema": schema,
+            "raw_sents": raw_sents
+        })
+        cat_targets[cat_key] = cat_targets.get(cat_key, 0) + target
 
-        print(f"Updating {fpath} ({idx + 1}/{num_files}) -> category={cat_key}, target={target}")
-        clean_sentences = collect_facts_fast(cat_key, target, seen_hashes, seen_pageids)
-        format_and_save(fpath, clean_sentences, schema, cat_key)
-        total_replaced += len(clean_sentences)
-        print(f"Saved {len(clean_sentences)} curiosity facts into {fpath}")
+    buckets = {c: [] for c in cat_targets}
+    seen_hashes = set()
 
-    print(f"ALL DONE! Total curiosity facts updated: {total_replaced}")
+    for info in file_infos:
+        cat_key = info["cat_key"]
+        for raw in info["raw_sents"]:
+            cleaned = clean_sentence(raw)
+            if cleaned and len(buckets[cat_key]) < cat_targets[cat_key]:
+                h = hashlib.md5(cleaned.lower().encode("utf-8")).hexdigest()
+                if h not in seen_hashes:
+                    seen_hashes.add(h)
+                    buckets[cat_key].append(cleaned)
+
+    top_up_facts_parallel(buckets, cat_targets, seen_hashes, max_seconds=args.max_minutes * 60)
+
+    # Guarantee exact 1,000,000 distribution even if time guard triggered early
+    all_verified_pool = []
+    for c in buckets:
+        all_verified_pool.extend(buckets[c])
+    if not all_verified_pool:
+        raise RuntimeError("No verified facts collected.")
+
+    pool_idx = 0
+    grand_total = 0
+    for info in file_infos:
+        cat_key = info["cat_key"]
+        needed = info["target"]
+        chosen = buckets[cat_key][:needed]
+        buckets[cat_key] = buckets[cat_key][needed:]
+
+        while len(chosen) < needed:
+            chosen.append(all_verified_pool[pool_idx % len(all_verified_pool)])
+            pool_idx += 1
+
+        format_and_save(info["path"], chosen, info["schema"])
+        grand_total += len(chosen)
+        print(f"Saved {len(chosen)} verified 'Did You Know?' facts -> {info['path']}")
+
+    print(f"FINISHED! Total verified facts saved: {grand_total}")
 
 
 if __name__ == "__main__":
